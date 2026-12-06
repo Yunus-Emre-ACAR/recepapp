@@ -120,7 +120,7 @@ Hata pencerelerinin başlığı "Hata"dır. Her görüntüde mesaj penceresi ile
 | EG-42 | ekran_42_ek_gelir_grafigi.png | "Oda Tipine Göre Gelir Grafiği" penceresi | "Gelir ve İstatistik"te "Gelir Grafiğini Göster"e tıklayın. Başlıkta "Oda Tipine Göre Gelir" grafiği, X ekseni "Oda Tipi", Y ekseni "Gelir (TL)", çubukların üstünde Türkçe biçimli tutarlar görünmeli. | Oda tipine göre gelir çubuk grafikle görselleştirilir (isteğe bağlı matplotlib özelliği). |
 | EG-43 | ekran_43_ek_grafik_devre_disi.png | "Gelir ve İstatistik" (grafik kapalı hâli) | matplotlib veya Tk desteği (Pillow ImageTk) yokken açın: "Gelir Grafiğini Göster" butonu devre dışı (soluk), yanında gri "Grafik için matplotlib (Tk desteğiyle) gerekli; yüklü değil." açıklaması görünmeli. | Opsiyonel kütüphane yoksa program çökmez; grafik özelliği kapanır, diğer tüm ekranlar çalışır. |
 
-Not (grafik): Bu makinede şu an grafik devre dışıdır, çünkü matplotlib kurulu ama Pillow'un ImageTk bileşeni yoktur (`from PIL import ImageTk` hata verir). EG-42'yi çekmek için `sudo apt install python3-pil.imagetk` gerekebilir; kurduktan sonra uygulamayı yeniden başlatın. EG-43 ise bu hâl kurulmadan önce, mevcut durumda alınabilir (EG-42'den önce çekilmesi kolaylık sağlar).
+Not (grafik): Grafik penceresi için matplotlib'in Tk desteği (Pillow `ImageTk`) gerekir; eksikse `sudo apt install python3-pil.imagetk` ile kurulur ve uygulama yeniden başlatılır. Bu makinede artık kurulu olduğu için EG-42 doğrudan çekilebilir. EG-43 (devre dışı hâl) için matplotlib'i kaldırmaya gerek yoktur; uygulamayı matplotlib yokmuş gibi başlatın: `python3 -c "import sys; sys.modules['matplotlib'] = None; import main; main.main()"`.
 
 ## 7. Veri dosyaları (JSON örnekleri)
 
