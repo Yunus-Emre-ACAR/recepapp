@@ -17,7 +17,7 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 - **Python 3.10 veya üzeri** (kodda `X | None` tip ipuçları kullanılır).
 - **tkinter.** Linux'ta ayrı paket olabilir; ör. Debian/Ubuntu için `python3-tk`.
 - **Opsiyonel:** gelir grafiği için matplotlib ve Pillow'un ImageTk desteği (Debian/Ubuntu: `python3-matplotlib python3-pil.imagetk`, ya da `pip install matplotlib pillow`). Yüklü değilse uygulama yine çalışır, yalnızca yönetici panelindeki "Gelir Grafiğini Göster" butonu devre dışı kalır.
-- Başka üçüncü parti bağımlılık yoktur (`json`, `datetime`, `pathlib` vb. standart kütüphane).
+- Başka üçüncü parti bağımlılık yoktur (`json`, `datetime`, `pathlib`, `hashlib`, `hmac`, `secrets` vb. standart kütüphane).
 
 ## Çalıştırma
 
@@ -25,7 +25,7 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 python3 main.py
 ```
 
-Yönetici kullanıcı adı ve şifresi `data/admin.json` dosyasındadır.
+Yönetici kullanıcı adı ve şifresi `data/admin.json` dosyasındadır; şifre düz metin değil, tuzlu hash olarak saklanır (ayrıntı ve şifre değiştirme komutu için aşağıdaki `data/admin.json` bölümüne bakın).
 
 ## Örnek veri (demo)
 
@@ -105,11 +105,19 @@ Tarihler `GG.AA.YYYY` biçiminde metin (string) olarak saklanır.
 }
 ```
 
-**`data/admin.json`**: Tek bir nesne (liste değil).
+**`data/admin.json`**: Tek bir nesne (liste değil). Şifrenin kendisi saklanmaz: rastgele 16 baytlık `tuz` ile PBKDF2-HMAC-SHA256 (`hashlib.pbkdf2_hmac`, 200.000 tekrar) hesaplanır ve sonuç `sifre_hash` olarak hex metin hâlinde yazılır. Girişte aynı hesap tekrarlanır ve `hmac.compare_digest` ile karşılaştırılır.
 
 ```json
-{"kullanici_adi": "admin", "sifre": "..."}
+{"kullanici_adi": "admin", "tuz": "<hex>", "sifre_hash": "<hex>"}
 ```
+
+Kullanıcı adını veya şifreyi değiştirmek (ya da dosyayı yeniden oluşturmak) için repo kökünden:
+
+```bash
+python3 -c "import getpass, hotel; hotel.write_admin('admin', getpass.getpass('Şifre: '))"
+```
+
+Şifre ekranda görünmez ve komut geçmişine düşmez. Düz metin şifre içeren eski format (`"sifre"` alanı) kabul edilmez; giriş ekranında hata gösterilir ve dosyanın bu komutla yeniden oluşturulması gerekir.
 
 ## Kurallar
 

@@ -10,6 +10,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
+import hotel
 import storage
 import validators
 from hotel import DISCOUNT_MIN_NIGHTS, DISCOUNT_RATE, Hotel
@@ -182,6 +183,107 @@ class UpdatePastDateTests(HotelTestCase):
             self._update_dates(-4, 3)
         self.assertEqual(str(ctx.exception), "Giriş tarihi geçmiş bir tarih olamaz.")
         self.assertEqual(self.hotel.get_reservation(self.rez.id), self.rez)
+
+
+class UpdateKeepsPriceTests(HotelTestCase):
+    """Güncellemede ücret yalnızca oda veya tarih değişirse yeniden hesaplanır."""
+
+    def _update(self, rez, oda_no=None, gun_giris=10, gun_cikis=13, telefon=PHONE, ad="Ali", kisi=1) -> Reservation:
+        """Rezervasyonu verilen alanlarla günceller (oda verilmezse mevcut oda kalır)."""
+        return self.hotel.update_reservation(
+            rez.id, ad, "Yılmaz", telefon, oda_no or rez.oda_no, day(gun_giris), day(gun_cikis), kisi
+        )
+
+    def test_guest_info_change_keeps_booked_price(self) -> None:
+        """Oda fiyatı artsa da yalnızca telefon, ad veya kişi sayısı değişirse ücret korunur ve dosyaya yazılır."""
+        rez = self._make_reservation(102, 10, 13)  # 3 x 1500 = 4500
+        self.hotel.update_room(102, "çift", 2, 3000)
+        guncel = self._update(rez, telefon="05339998877")
+        self.assertEqual((guncel.toplam_ucret, guncel.indirim), (4500, 0.0))
+        yuklenen = Hotel(data_dir=TMP_DIR).get_reservation(rez.id)
+        self.assertEqual((yuklenen.telefon, yuklenen.toplam_ucret, yuklenen.indirim), ("05339998877", 4500, 0.0))
+        guncel = self._update(rez, ad="Veli", kisi=2)
+        self.assertEqual((guncel.ad, guncel.kisi_sayisi, guncel.toplam_ucret), ("Veli", 2, 4500))
+
+    def test_date_change_uses_current_price(self) -> None:
+        """Oda fiyatı değişmişken tarih değişirse ücret yeni fiyatla (4 x 3000) hesaplanır."""
+        rez = self._make_reservation(102, 10, 13)
+        self.hotel.update_room(102, "çift", 2, 3000)
+        guncel = self._update(rez, gun_cikis=14)
+        self.assertEqual((guncel.toplam_ucret, guncel.indirim), (12000, 0.0))
+
+    def test_room_change_uses_new_room_price(self) -> None:
+        """Oda değişirse ücret yeni odanın fiyatıyla (3 x 2500) hesaplanır."""
+        rez = self._make_reservation(102, 10, 13)
+        guncel = self._update(rez, oda_no=201)
+        self.assertEqual((guncel.oda_no, guncel.toplam_ucret), (201, 7500))
+
+    def test_phone_change_keeps_discount(self) -> None:
+        """8 gecelik indirimli rezervasyonda oda fiyatı artsa da yalnızca telefon değişirse indirim korunur."""
+        rez = self._make_reservation(101, 10, 18)  # 8000 - 800 = 7200
+        self.hotel.update_room(101, "tek", 1, 2000)
+        guncel = self._update(rez, gun_cikis=18, telefon="05339998877")
+        self.assertEqual((guncel.indirim, guncel.toplam_ucret), (800, 7200))
+        yuklenen = Hotel(data_dir=TMP_DIR).get_reservation(rez.id)
+        self.assertEqual((yuklenen.indirim, yuklenen.toplam_ucret), (800, 7200))
+
+
+class CancelRuleTests(HotelTestCase):
+    """İptal kuralları: iptal edilmiş ve tamamlanmış rezervasyon iptal edilemez."""
+
+    def test_completed_reservation_cannot_be_cancelled(self) -> None:
+        """Çıkışı geçmişte olan rezervasyon iptal edilemez; kayıt, dosya ve gelir değişmez."""
+        rez = self._add_raw_reservation(101, -5, -2)
+        self.hotel._save_reservations(self.hotel.reservations)
+        dosya_once = self.hotel.reservations_file.read_bytes()
+        gelir_once = self.hotel.total_revenue()
+        with self.assertRaises(ValidationError) as ctx:
+            self.hotel.cancel_reservation(rez.id)
+        self.assertEqual(str(ctx.exception), f"{rez.id} numaralı rezervasyon tamamlanmış; iptal edilemez.")
+        self.assertEqual(self.hotel.get_reservation(rez.id).durum, STATUS_ACTIVE)
+        self.assertEqual(self.hotel.total_revenue(), gelir_once)
+        self.assertEqual(self.hotel.reservations_file.read_bytes(), dosya_once)
+
+    def test_checkout_today_cannot_be_cancelled(self) -> None:
+        """Çıkış günü bugün olan rezervasyon tamamlanmış sayılır ve iptal edilemez."""
+        rez = self._add_raw_reservation(102, -2, 0)
+        with self.assertRaises(ValidationError) as ctx:
+            self.hotel.cancel_reservation(rez.id)
+        self.assertEqual(str(ctx.exception), f"{rez.id} numaralı rezervasyon tamamlanmış; iptal edilemez.")
+        self.assertEqual(self.hotel.reservation_status(self.hotel.get_reservation(rez.id)), STATUS_COMPLETED)
+
+    def test_ongoing_stay_can_be_cancelled(self) -> None:
+        """Devam eden konaklama (giriş geçmişte, çıkış gelecekte) aktif sayılır ve iptal edilebilir."""
+        rez = self._add_raw_reservation(201, -1, 2)
+        iptal = self.hotel.cancel_reservation(rez.id)
+        self.assertEqual(iptal.durum, STATUS_CANCELLED)
+        self.assertEqual(self.hotel.total_revenue(), 0.0)
+
+    def test_future_reservation_can_be_cancelled(self) -> None:
+        """Gelecekteki rezervasyon iptal edilebilir."""
+        rez = self._make_reservation(101, 10, 12)
+        self.assertEqual(self.hotel.cancel_reservation(rez.id).durum, STATUS_CANCELLED)
+
+    def test_already_cancelled_cannot_be_cancelled_again(self) -> None:
+        """İptal edilmiş rezervasyon tekrar iptal edilemez; tarihi geçmiş olsa da önce bu mesaj verilir."""
+        rez = self._make_reservation(101, 10, 12)
+        self.hotel.cancel_reservation(rez.id)
+        eski_iptal = self._add_raw_reservation(102, -5, -2, durum=STATUS_CANCELLED)
+        for kayit in (rez, eski_iptal):
+            with self.subTest(rez_id=kayit.id):
+                with self.assertRaises(ValidationError) as ctx:
+                    self.hotel.cancel_reservation(kayit.id)
+                self.assertEqual(str(ctx.exception), f"{kayit.id} numaralı rezervasyon zaten iptal edilmiş.")
+
+    def test_cancelled_reservation_cannot_be_updated(self) -> None:
+        """İptal edilmiş rezervasyon güncellenemez; kayıt değişmez."""
+        rez = self._make_reservation(101, 10, 12)
+        iptal = self.hotel.cancel_reservation(rez.id)
+        with self.assertRaises(ValidationError) as ctx:
+            self.hotel.update_reservation(rez.id, "Veli", "Yılmaz", PHONE, 101, day(10), day(12), 1)
+        self.assertEqual(str(ctx.exception), "İptal edilmiş rezervasyon güncellenemez.")
+        self.assertEqual(self.hotel.get_reservation(rez.id), iptal)
+
 
 class RoomTests(HotelTestCase):
     """Oda ekleme ve silme kuralları."""
@@ -654,34 +756,98 @@ class RoomsForGuestsTests(HotelTestCase):
 
 
 class AdminTests(HotelTestCase):
-    """Yönetici bilgisi okuma ve giriş kontrolü."""
+    """Yönetici bilgisi okuma/yazma, şifre hash'i ve giriş kontrolü."""
 
-    def _write_admin(self, icerik: str = '{"kullanici_adi": "admin", "sifre": "admin123"}') -> None:
-        """Geçici klasöre admin.json yazar."""
-        (TMP_DIR / "admin.json").write_text(icerik, encoding="utf-8")
+    ADMIN_FILE = TMP_DIR / "admin.json"
+
+    def _write_admin(self, icerik: str | None = None) -> None:
+        """Geçici klasöre admin.json yazar; içerik verilmezse admin/admin123 hash'lenerek yazılır."""
+        if icerik is None:
+            hotel.write_admin("admin", "admin123", self.ADMIN_FILE)
+        else:
+            self.ADMIN_FILE.write_text(icerik, encoding="utf-8")
 
     def test_load_admin_success(self) -> None:
-        """Geçerli dosyada bilgiler döner, hata mesajı None olur."""
+        """Geçerli dosyada kullanıcı adı, tuz ve hash döner, hata mesajı None olur."""
         self._write_admin()
-        admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
-        self.assertEqual(admin, {"kullanici_adi": "admin", "sifre": "admin123"})
+        admin, mesaj = storage.load_admin(self.ADMIN_FILE)
         self.assertIsNone(mesaj)
+        self.assertEqual(set(admin), {"kullanici_adi", "tuz", "sifre_hash"})
+        self.assertEqual(admin["kullanici_adi"], "admin")
+        self.assertTrue(hotel.verify_password("admin123", admin["tuz"], admin["sifre_hash"]))
+        self.assertFalse(hotel.verify_password("yanlis", admin["tuz"], admin["sifre_hash"]))
 
     def test_load_admin_missing_file(self) -> None:
         """Dosya yoksa (None, mesaj) döner."""
-        admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
+        admin, mesaj = storage.load_admin(self.ADMIN_FILE)
         self.assertIsNone(admin)
         self.assertEqual(mesaj, "admin.json dosyası bulunamadı.")
 
     def test_load_admin_bad_files(self) -> None:
-        """Bozuk JSON, sözlük olmayan kök, eksik veya metin olmayan alan çökmeden hata verir."""
-        for icerik in ("{bozuk", "[]", '{"kullanici_adi": "admin"}', '{"sifre": "x"}',
-                       '{"kullanici_adi": "admin", "sifre": 123}'):
+        """Bozuk JSON, sözlük olmayan kök, eksik, metin olmayan veya hex olmayan alan çökmeden hata verir."""
+        for icerik in ("{bozuk", "[]", '{"kullanici_adi": "admin"}',
+                       '{"tuz": "ab", "sifre_hash": "cd"}',
+                       '{"kullanici_adi": "admin", "tuz": "ab"}',
+                       '{"kullanici_adi": "admin", "tuz": 12, "sifre_hash": "cd"}',
+                       '{"kullanici_adi": "admin", "tuz": "xyz", "sifre_hash": "cd"}',
+                       '{"kullanici_adi": "admin", "tuz": "ab", "sifre_hash": ""}'):
             with self.subTest(icerik=icerik):
                 self._write_admin(icerik)
-                admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
+                admin, mesaj = storage.load_admin(self.ADMIN_FILE)
                 self.assertIsNone(admin)
                 self.assertIsNotNone(mesaj)
+                with self.assertRaises(ValidationError) as ctx:
+                    self.hotel.check_admin("admin", "admin123")
+                self.assertTrue(str(ctx.exception).startswith("Yönetici bilgileri okunamadı: "))
+
+    def test_old_plain_text_format_rejected(self) -> None:
+        """Düz metin şifreli eski format kabul edilmez; anlaşılır mesaj verilir, dosya değiştirilmez."""
+        eski = '{"kullanici_adi": "admin", "sifre": "admin123"}'
+        self._write_admin(eski)
+        with self.assertRaises(ValidationError) as ctx:
+            self.hotel.check_admin("admin", "admin123")
+        self.assertEqual(
+            str(ctx.exception),
+            "Yönetici bilgileri okunamadı: admin.json eski formatta (düz metin şifre); "
+            "şifreyi hash'leyerek yeniden oluşturun (README'ye bakın).",
+        )
+        self.assertEqual(self.ADMIN_FILE.read_text(encoding="utf-8"), eski)
+        # Hash'in yanında düz şifre de duruyorsa yine reddedilir.
+        self._write_admin('{"kullanici_adi": "admin", "tuz": "ab", "sifre_hash": "cd", "sifre": "admin123"}')
+        admin, mesaj = storage.load_admin(self.ADMIN_FILE)
+        self.assertIsNone(admin)
+        self.assertIn("eski formatta", mesaj)
+
+    def test_written_file_has_no_plain_password(self) -> None:
+        """Yazılan dosyada düz şifre ve 'sifre' anahtarı bulunmaz."""
+        self._write_admin()
+        metin = self.ADMIN_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("admin123", metin)
+        self.assertEqual(set(json.loads(metin)), {"kullanici_adi", "tuz", "sifre_hash"})
+
+    def test_same_password_gets_different_salt_and_hash(self) -> None:
+        """Aynı şifre iki kez yazılınca tuz ve hash farklı olur; ikisi de doğrulanır."""
+        kayitlar = []
+        for _ in range(2):
+            self._write_admin()
+            kayitlar.append(json.loads(self.ADMIN_FILE.read_text(encoding="utf-8")))
+            self.assertTrue(self.hotel.check_admin("admin", "admin123"))
+        self.assertNotEqual(kayitlar[0]["tuz"], kayitlar[1]["tuz"])
+        self.assertNotEqual(kayitlar[0]["sifre_hash"], kayitlar[1]["sifre_hash"])
+
+    def test_write_admin_rejects_empty(self) -> None:
+        """Boş veya yalnızca boşluk olan kullanıcı adı/şifre reddedilir; dosya yazılmaz."""
+        for kullanici, sifre in (("", "x"), ("   ", "x"), ("admin", ""), ("admin", "   "), (None, None)):
+            with self.subTest(kullanici=kullanici, sifre=sifre):
+                with self.assertRaises(ValidationError):
+                    hotel.write_admin(kullanici, sifre, self.ADMIN_FILE)
+                self.assertFalse(self.ADMIN_FILE.exists())
+
+    def test_write_admin_write_error(self) -> None:
+        """Dosya yazılamazsa (yol bir klasör) StorageError fırlar."""
+        with self.assertRaises(storage.StorageError) as ctx:
+            hotel.write_admin("admin", "admin123", TMP_DIR)
+        self.assertIn("kaydedilemedi", str(ctx.exception))
 
     def test_check_admin_correct(self) -> None:
         """Doğru bilgilerde True döner; kullanıcı adındaki boşluk yok sayılır."""
@@ -714,6 +880,15 @@ class AdminTests(HotelTestCase):
         with self.assertRaises(ValidationError) as ctx:
             self.hotel.check_admin("admin", "admin123")
         self.assertTrue(str(ctx.exception).startswith("Yönetici bilgileri okunamadı: "))
+
+    def test_repo_admin_file_is_hashed_and_valid(self) -> None:
+        """Depodaki data/admin.json yalnızca okunur: hash'li formattadır ve admin/admin123 doğrulanır."""
+        gercek = Path(hotel.__file__).parent / "data" / "admin.json"
+        self.assertNotIn("admin123", gercek.read_text(encoding="utf-8"))
+        admin, mesaj = storage.load_admin(gercek)
+        self.assertIsNone(mesaj)
+        self.assertEqual(admin["kullanici_adi"], "admin")
+        self.assertTrue(hotel.verify_password("admin123", admin["tuz"], admin["sifre_hash"]))
 
 
 class RoomTypeStatsTests(HotelTestCase):

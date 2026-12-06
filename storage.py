@@ -56,11 +56,11 @@ def _read_json_list(path: Path, from_dict) -> tuple[list, str | None]:
     return good, None
 
 
-def _write_json_list(items: list, path: Path) -> None:
-    """Nesnelerin to_dict listesini JSON olarak yazar; OSError olursa StorageError fırlatır."""
+def _write_json(data, path: Path) -> None:
+    """Veriyi JSON olarak yazar; OSError olursa StorageError fırlatır."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps([item.to_dict() for item in items], ensure_ascii=False, indent=4)
+        text = json.dumps(data, ensure_ascii=False, indent=4)
         path.write_text(text, encoding="utf-8")
     except OSError as hata:
         # Sistemin İngilizce hata metni yerine kullanıcıya Türkçe açıklama gösterilir.
@@ -68,6 +68,19 @@ def _write_json_list(items: list, path: Path) -> None:
             f"{path.name} dosyasına kaydedilemedi; değişiklik yapılmadı. "
             "Dosyanın yazılabilir olduğunu ve diskte yer bulunduğunu kontrol edin."
         ) from hata
+
+
+def _write_json_list(items: list, path: Path) -> None:
+    """Nesnelerin to_dict listesini JSON olarak yazar; yazılamazsa StorageError fırlatır."""
+    _write_json([item.to_dict() for item in items], path)
+
+
+def _is_hex(text: str) -> bool:
+    """Metin boş değilse ve geçerli onaltılık (hex) bayt dizisiyse True döner."""
+    try:
+        return bytes.fromhex(text) != b""
+    except ValueError:
+        return False
 
 
 def load_rooms(path: Path = ROOMS_FILE) -> tuple[list[Room], str | None]:
@@ -81,16 +94,28 @@ def load_reservations(path: Path = RESERVATIONS_FILE) -> tuple[list[Reservation]
 
 
 def load_admin(path: Path = ADMIN_FILE) -> tuple[dict | None, str | None]:
-    """Yönetici bilgisini okur; ({"kullanici_adi", "sifre"}, None) veya (None, hata mesajı) döner."""
+    """Yönetici bilgisini okur; ({"kullanici_adi", "tuz", "sifre_hash"}, None) veya (None, hata mesajı) döner."""
     data, hata = _read_json(path)
     if hata is not None:
         return None, hata
     if not isinstance(data, dict):
         return None, f"{path.name} dosyası bozuk (kök eleman sözlük olmalıdır)."
-    for anahtar in ("kullanici_adi", "sifre"):
+    if "sifre" in data:
+        # Düz metin şifre kabul edilmez (yanında hash olsa bile); giriş sırasında dosya otomatik dönüştürülmez.
+        return None, (f"{path.name} eski formatta (düz metin şifre); "
+                      "şifreyi hash'leyerek yeniden oluşturun (README'ye bakın).")
+    for anahtar in ("kullanici_adi", "tuz", "sifre_hash"):
         if not isinstance(data.get(anahtar), str):
             return None, f"{path.name} dosyasında '{anahtar}' alanı eksik veya hatalı."
-    return {"kullanici_adi": data["kullanici_adi"], "sifre": data["sifre"]}, None
+    for anahtar in ("tuz", "sifre_hash"):
+        if not _is_hex(data[anahtar]):
+            return None, f"{path.name} dosyasında '{anahtar}' alanı geçerli bir hex metin değil."
+    return {anahtar: data[anahtar] for anahtar in ("kullanici_adi", "tuz", "sifre_hash")}, None
+
+
+def save_admin(admin: dict, path: Path = ADMIN_FILE) -> None:
+    """Yönetici bilgisini ({"kullanici_adi", "tuz", "sifre_hash"}) JSON olarak yazar; yazılamazsa StorageError fırlatır."""
+    _write_json(admin, path)
 
 
 def save_rooms(rooms: list[Room], path: Path = ROOMS_FILE) -> None:

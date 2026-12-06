@@ -6,10 +6,10 @@ flowchart TD
     P1["App.login_admin: run_safely ile Hotel.check_admin<br/>kullanıcı adı kırpılır"]
     D1{"Kullanıcı adı veya şifre boş mu?"}
     E1["Hata: Kullanıcı adı ve şifre boş bırakılamaz."]
-    P2["admin.json okunur: load_admin<br/>alanlar kullanici_adi ve sifre, her girişte okunur"]
+    P2["admin.json okunur: load_admin<br/>alanlar kullanici_adi, tuz ve sifre_hash, her girişte okunur"]
     D2{"Yönetici bilgileri okunabildi mi?"}
     E2["Hata: Yönetici bilgileri okunamadı: sebep"]
-    D3{"Kullanıcı adı ve şifre eşleşiyor mu?"}
+    D3{"Kullanıcı adı ve şifre eşleşiyor mu?<br/>şifre tuzla hash'lenip compare_digest ile karşılaştırılır"}
     E3["Hata: Kullanıcı adı veya şifre hatalı.<br/>hangi alanın yanlış olduğu söylenmez"]
     P3["Şifre kutusu temizlenir, odak şifreye gider<br/>giriş ekranında kalınır"]
     P4["admin_logged_in = True"]

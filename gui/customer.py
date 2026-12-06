@@ -244,7 +244,7 @@ class CustomerPage(ttk.Frame):
         question = f"{self.queried_id} numaralı rezervasyonu iptal etmek istediğinize emin misiniz?"
         if not messagebox.askyesno("İptal Onayı", question, parent=self):
             return
-        # Zaten iptal edilmişse Hotel hata verir; mesajı run_safely gösterir.
+        # Zaten iptal edilmiş veya tamamlanmışsa Hotel hata verir; mesajı run_safely gösterir.
         rez = self.app.run_safely(self.app.hotel.cancel_reservation, self.queried_id)
         if rez is None:
             return
