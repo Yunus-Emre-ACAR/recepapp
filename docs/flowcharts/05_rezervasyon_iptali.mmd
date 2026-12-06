@@ -18,6 +18,8 @@ flowchart TD
     P4["cancel_reservation: get_reservation"]
     D5{"Durum zaten iptal mi?"}
     E2["Hata: N numaralı rezervasyon zaten iptal edilmiş."]
+    D7{"Tamamlanmış mı?<br/>iptal değil ve çıkış bugün veya geçmişte"}
+    E4["Hata: N numaralı rezervasyon tamamlanmış; iptal edilemez."]
     P5["Durumu iptal olan yeni nesne kurulur<br/>kayıt silinmez, numara tekrar kullanılmaz"]
     P6["_save_reservations: önce reservations.json dosyasına yazılır"]
     D6{"Dosyaya yazılabildi mi?"}
@@ -44,7 +46,9 @@ flowchart TD
     D4 -->|Evet| P4
     P4 --> D5
     D5 -->|Evet| E2
-    D5 -->|Hayır| P5
+    D5 -->|Hayır| D7
+    D7 -->|Evet| E4
+    D7 -->|Hayır| P5
     P5 --> P6 --> D6
     D6 -->|Hayır| E3
     D6 -->|Evet| P7
@@ -54,6 +58,6 @@ flowchart TD
     classDef hata fill:#fde2e2,stroke:#c0392b,color:#000
     classDef basari fill:#e2f5e6,stroke:#27ae60,color:#000
     classDef girdi fill:#e8f0fe,stroke:#2e86de,color:#000
-    class E1,E2,E3,W1,W2 hata
+    class E1,E2,E3,E4,W1,W2 hata
     class S1,N1 basari
     class I1,I2,I3 girdi

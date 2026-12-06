@@ -2,11 +2,14 @@
 oluşturma/iptal, tarih çakışması kontrolü, gece sayısı ve toplam ücret hesabı (7 ve üzeri gecede %10 indirim),
 oda yönetimi, doluluk ve gelir istatistikleri. GUI'den bağımsızdır."""
 
+import hashlib
+import hmac
+import secrets
 from datetime import date, timedelta
 from pathlib import Path
 
 from models import ALL_ROOM_TYPES, ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room
-from storage import load_admin, load_reservations, load_rooms, save_reservations, save_rooms
+from storage import load_admin, load_reservations, load_rooms, save_admin, save_reservations, save_rooms
 from validators import (
     ValidationError,
     parse_date,
@@ -24,6 +27,30 @@ DEFAULT_DATA_DIR = Path(__file__).parent / "data"
 # Uzun konaklama indirimi: en az DISCOUNT_MIN_NIGHTS gecelik konaklamada ara toplamdan DISCOUNT_RATE oranında düşülür.
 DISCOUNT_MIN_NIGHTS = 7
 DISCOUNT_RATE = 0.10
+
+# Yönetici şifresi PBKDF2-HMAC-SHA256 ile hash'lenir; tekrar sayısı tahmin denemelerini yavaşlatır.
+# Değiştirilirse mevcut admin.json write_admin ile yeniden üretilmelidir.
+PASSWORD_ITERATIONS = 200_000
+SALT_BYTES = 16
+
+
+def hash_password(sifre: str, tuz: bytes) -> str:
+    """Şifreyi verilen tuzla PBKDF2-HMAC-SHA256 ile hash'ler; sonucu hex metin olarak döner."""
+    return hashlib.pbkdf2_hmac("sha256", sifre.encode("utf-8"), tuz, PASSWORD_ITERATIONS).hex()
+
+
+def verify_password(sifre: str, tuz_hex: str, sifre_hash_hex: str) -> bool:
+    """Şifre, kayıtlı tuz ve hash ile eşleşiyorsa True döner (sabit süreli karşılaştırma)."""
+    hesaplanan = bytes.fromhex(hash_password(sifre, bytes.fromhex(tuz_hex)))
+    return hmac.compare_digest(hesaplanan, bytes.fromhex(sifre_hash_hex))
+
+
+def write_admin(kullanici_adi: str, sifre: str, path: Path = DEFAULT_DATA_DIR / "admin.json") -> None:
+    """Yönetici bilgisini yeni rastgele tuz ve şifre hash'iyle admin.json'a yazar; düz şifre saklanmaz."""
+    kullanici_adi = require_text(kullanici_adi, "Kullanıcı adı")
+    require_text(sifre, "Şifre")  # yalnızca boşluk kontrolü; şifrenin kendisi kırpılmaz
+    tuz = secrets.token_bytes(SALT_BYTES)
+    save_admin({"kullanici_adi": kullanici_adi, "tuz": tuz.hex(), "sifre_hash": hash_password(sifre, tuz)}, path)
 
 
 def _normalize(text: str) -> str:
@@ -245,10 +272,17 @@ class Hotel:
         raise ValidationError(f"{rez_id} numaralı rezervasyon bulunamadı.")
 
     def cancel_reservation(self, rez_id: int | str) -> Reservation:
-        """Rezervasyonu iptal eder; oda o tarihler için yeniden müsait olur."""
+        """Rezervasyonu iptal eder; oda o tarihler için yeniden müsait olur.
+
+        Zaten iptal edilmiş veya tamamlanmış (çıkışı bugün/geçmişte) rezervasyon iptal edilemez;
+        devam eden ve gelecekteki rezervasyonlar iptal edilebilir.
+        """
         rez = self.get_reservation(rez_id)
         if rez.durum == STATUS_CANCELLED:
             raise ValidationError(f"{rez.id} numaralı rezervasyon zaten iptal edilmiş.")
+        # Gerçekleşmiş konaklama iptal edilirse geliri sonradan düşer; bu yüzden engellenir.
+        if self.reservation_status(rez) == STATUS_COMPLETED:
+            raise ValidationError(f"{rez.id} numaralı rezervasyon tamamlanmış; iptal edilemez.")
         # Diğer alanları aynı, yalnızca durumu "iptal" olan yeni bir nesne kurulur.
         cancelled = Reservation.from_dict({**rez.to_dict(), "durum": STATUS_CANCELLED})
         self._save_reservations(self._replaced(self.reservations, rez, cancelled))
@@ -265,7 +299,11 @@ class Hotel:
         cikis: date | str,
         kisi_sayisi: int | str,
     ) -> Reservation:
-        """Rezervasyonu günceller; kapasite ve tarih çakışmasını yeniden kontrol eder."""
+        """Rezervasyonu günceller; kapasite ve tarih çakışmasını yeniden kontrol eder.
+
+        Oda veya tarihler değişirse ücret odanın güncel fiyatıyla yeniden hesaplanır; yalnızca ad, soyad,
+        telefon veya kişi sayısı değişirse kayıtlı toplam ücret ve indirim korunur.
+        """
         rez = self.get_reservation(rez_id)
         if rez.durum == STATUS_CANCELLED:
             raise ValidationError("İptal edilmiş rezervasyon güncellenemez.")
@@ -277,8 +315,13 @@ class Hotel:
         self._check_changed_not_past(cikis, rez.cikis, "Çıkış tarihi")
         # Rezervasyon kendi eski tarihleriyle çakışmasın diye kendi id'si hariç tutulur.
         kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi, haric_rez_id=rez.id)
-        # Gece sayısı değiştiyse indirim de yeniden hesaplanır (7 gecenin altına inerse indirim kalkar).
-        fiyat = self.price_breakdown(room.no, giris, cikis)
+        # Rezervasyon anındaki fiyat bir anlaşmadır: yalnızca konaklama (oda veya tarih) değişirse yeniden
+        # fiyatlanır. Kişi sayısı ücreti etkilemez (price_breakdown kişi sayısı almaz).
+        if (room.no, giris, cikis) == (rez.oda_no, rez.giris, rez.cikis):
+            fiyat = {"toplam_ucret": rez.toplam_ucret, "indirim": rez.indirim}
+        else:
+            # Gece sayısı değiştiyse indirim de yeniden hesaplanır (7 gecenin altına inerse indirim kalkar).
+            fiyat = self.price_breakdown(room.no, giris, cikis)
         updated = Reservation(
             id=rez.id,
             ad=ad,
@@ -408,7 +451,8 @@ class Hotel:
         admin, hata = load_admin(self.admin_file)
         if admin is None:
             raise ValidationError(f"Yönetici bilgileri okunamadı: {hata}")
-        if kullanici_adi != admin["kullanici_adi"] or sifre != admin["sifre"]:
+        sifre_dogru = verify_password(sifre, admin["tuz"], admin["sifre_hash"])
+        if kullanici_adi != admin["kullanici_adi"] or not sifre_dogru:
             raise ValidationError("Kullanıcı adı veya şifre hatalı.")
         return True
 
