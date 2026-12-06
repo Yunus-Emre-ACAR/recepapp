@@ -9,6 +9,7 @@ import tkinter as tk
 from datetime import date
 from tkinter import messagebox, ttk
 
+from gui.charts import MATPLOTLIB_AVAILABLE, show_revenue_chart
 from gui.widgets import (
     ROOM_COLUMNS,
     add_form_row,
@@ -630,6 +631,11 @@ REVENUE_COLUMNS = (("tip", "Oda Tipi", 200), ("gelir", "Gelir", 200))
 DELETED_ROOM_TEXT = "Silinmiş oda"  # revenue_by_room_type'ın "-" anahtarının ekran karşılığı
 
 
+def _type_label(tip: str) -> str:
+    """Gelir anahtarını ekran etiketine çevirir: '-' silinmiş odadır, diğerleri baş harfi büyük yazılır."""
+    return DELETED_ROOM_TEXT if tip == "-" else tip.capitalize()
+
+
 class StatsSection(AdminSection):
     """Gelir ve İstatistik: rezervasyon sayıları, gelir, en popüler oda tipi ve oda tipine göre gelir."""
 
@@ -650,6 +656,16 @@ class StatsSection(AdminSection):
             cards.columnconfigure(column, weight=1, uniform="card")
         revenue_frame = ttk.LabelFrame(self.body, text="Oda Tipine Göre Gelir", padding=(5, 0, 5, 5))
         revenue_frame.pack(fill="both", expand=True, pady=(8, 0))
+        # Grafik butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
+        chart_row = ttk.Frame(revenue_frame)
+        chart_row.pack(side="bottom", anchor="w", pady=(5, 0))
+        chart_button = ttk.Button(chart_row, text="Gelir Grafiğini Göster", style="Admin.TButton",
+                                  command=self._show_chart)
+        chart_button.pack(side="left")
+        if not MATPLOTLIB_AVAILABLE:  # matplotlib opsiyoneldir; yoksa buton kapatılır.
+            chart_button.configure(state="disabled")
+            ttk.Label(chart_row, text="Grafik için matplotlib (Tk desteğiyle) gerekli; yüklü değil.",
+                      foreground="gray", font=SMALL_FONT).pack(side="left", padx=8)
         self.revenue_table = create_table(revenue_frame, REVENUE_COLUMNS, height=4, style="Admin.Treeview")
 
     def on_show(self) -> None:
@@ -666,9 +682,17 @@ class StatsSection(AdminSection):
         revenue = self.app.run_safely(self.app.hotel.revenue_by_room_type)
         if revenue is not None:
             fill_table(self.revenue_table, [
-                (tip, (DELETED_ROOM_TEXT if tip == "-" else tip.capitalize(), format_price(amount)))
+                (tip, (_type_label(tip), format_price(amount)))
                 for tip, amount in revenue.items()
             ])
+
+    def _show_chart(self) -> None:
+        """Oda tipine göre geliri Hotel'den alıp çubuk grafik penceresinde gösterir."""
+        revenue = self.app.run_safely(self.app.hotel.revenue_by_room_type)
+        if revenue is None:
+            return
+        labels = [_type_label(tip) for tip in revenue]
+        self.app.run_safely(show_revenue_chart, self, labels, list(revenue.values()))
 
 
 # Panel bölümleri: (ad, menü başlığı, sınıf). Yeni bölüm eklemek için buraya bir satır yeterli.

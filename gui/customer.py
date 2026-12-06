@@ -11,6 +11,8 @@ from gui.widgets import (
     DATE_HINT, ROOM_COLUMNS, add_form_row, create_details_frame, create_table,
     fill_room_table, format_price, selected_row_id, set_entry, show_details,
 )
+from hotel import DISCOUNT_MIN_NIGHTS, DISCOUNT_RATE
+from models import ALL_ROOM_TYPES, ROOM_TYPES
 
 
 class CustomerPage(ttk.Frame):
@@ -67,7 +69,12 @@ class CustomerPage(ttk.Frame):
         self.search_giris = add_form_row(form, 0, "Giriş Tarihi:", DATE_HINT, calendar=True)
         self.search_cikis = add_form_row(form, 1, "Çıkış Tarihi:", DATE_HINT, calendar=True)
         self.search_kisi = add_form_row(form, 2, "Kişi Sayısı:")
-        ttk.Button(form, text="Ara", command=self._search_rooms).grid(row=3, column=1, sticky="w", padx=5, pady=5)
+        self.search_tip = add_form_row(form, 3, "Oda Tipi:", widget_class=ttk.Combobox)
+        self.search_tip.configure(values=(ALL_ROOM_TYPES,) + ROOM_TYPES, state="readonly")
+        self.search_tip.set(ALL_ROOM_TYPES)
+        self.search_min = add_form_row(form, 4, "Min. Fiyat:", "TL (opsiyonel)")
+        self.search_max = add_form_row(form, 5, "Maks. Fiyat:", "TL (opsiyonel)")
+        ttk.Button(form, text="Ara", command=self._search_rooms).grid(row=6, column=1, sticky="w", padx=5, pady=5)
 
         # Seçim butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
         ttk.Button(tab, text="Bu Odayı Seç", command=self._select_room).pack(side="bottom", pady=(5, 0))
@@ -120,7 +127,8 @@ class CustomerPage(ttk.Frame):
     def _search_rooms(self) -> None:
         """Girilen tarih ve kişi sayısına uygun odaları Hotel'den alıp tabloda gösterir."""
         values = (self.search_giris.get(), self.search_cikis.get(), self.search_kisi.get())
-        rooms = self.app.run_safely(self.app.hotel.find_available_rooms, *values)
+        filters = (self.search_tip.get(), self.search_min.get(), self.search_max.get())
+        rooms = self.app.run_safely(self.app.hotel.find_available_rooms, *values, *filters)
         if rooms is None:  # Hata mesajı run_safely tarafından gösterildi.
             return
         self.last_search = values  # Oda seçilince rezervasyon formuna bu değerler aktarılır.
@@ -186,6 +194,13 @@ class CustomerPage(ttk.Frame):
     @staticmethod
     def _summary_text(summary: dict) -> str:
         """Hotel'in hazırladığı rezervasyon özetini onay penceresi metnine çevirir."""
+        discount_lines = ""
+        if summary["indirim"] > 0:
+            percent = f"%{DISCOUNT_RATE * 100:.0f}"  # Yalnızca etiket metni; hesap Hotel'de yapılır.
+            discount_lines = (
+                f"Ara Toplam: {format_price(summary['ara_toplam'])}\n"
+                f"İndirim ({percent}, {DISCOUNT_MIN_NIGHTS}+ gece): -{format_price(summary['indirim'])}\n"
+            )
         return (
             "Aşağıdaki bilgilerle rezervasyon oluşturulsun mu?\n\n"
             f"Müşteri: {summary['ad']} {summary['soyad']}\n"
@@ -196,6 +211,7 @@ class CustomerPage(ttk.Frame):
             f"Kişi Sayısı: {summary['kisi_sayisi']}\n"
             f"Gece Sayısı: {summary['gece']}\n"
             f"Gecelik Fiyat: {format_price(summary['gecelik_fiyat'])}\n"
+            f"{discount_lines}"
             f"Toplam Tutar: {format_price(summary['toplam_ucret'])}"
         )
 

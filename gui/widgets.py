@@ -139,11 +139,14 @@ def create_details_frame(parent, text: str = "Rezervasyon Bilgileri"):
 
 def format_details(details: dict) -> dict:
     """Rezervasyon bilgilerini ekranda gösterilecek metinlere çevirir (ad soyad, fiyat, durum)."""
+    total = format_price(details["toplam_ucret"])
+    if details.get("indirim", 0) > 0:
+        total += f" ({format_price(details['indirim'])} indirim)"
     return {
         **details,
         "ad_soyad": f"{details['ad']} {details['soyad']}",
         "gecelik_fiyat": format_price(details["gecelik_fiyat"]),
-        "toplam_ucret": format_price(details["toplam_ucret"]),
+        "toplam_ucret": total,
         "durum": status_text(details["durum"]),
     }
 

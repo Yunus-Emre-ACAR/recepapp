@@ -12,6 +12,8 @@ DATE_FORMAT = "%d.%m.%Y"
 
 # İzin verilen oda tipleri.
 ROOM_TYPES = ("tek", "çift", "aile", "suit")
+# Oda tipi filtresinde "filtre yok" seçeneği (bir oda tipi değildir).
+ALL_ROOM_TYPES = "Tümü"
 
 # Rezervasyon durumları.
 STATUS_ACTIVE = "aktif"
@@ -86,6 +88,7 @@ class Reservation:
         kisi_sayisi: int,
         toplam_ucret: float,
         durum: str = STATUS_ACTIVE,
+        indirim: float = 0.0,
     ) -> None:
         """Rezervasyon bilgilerini nesneye kaydeder."""
         self.id = id
@@ -96,8 +99,9 @@ class Reservation:
         self.giris = giris
         self.cikis = cikis
         self.kisi_sayisi = kisi_sayisi
-        self.toplam_ucret = toplam_ucret
+        self.toplam_ucret = toplam_ucret  # İndirim düşülmüş, ödenecek tutar.
         self.durum = durum
+        self.indirim = indirim  # Rezervasyon anında uygulanan indirim tutarı (TL).
 
     def __eq__(self, other: object) -> bool:
         """İki rezervasyonun tüm bilgileri aynıysa eşit sayar."""
@@ -122,6 +126,7 @@ class Reservation:
             "kisi_sayisi": self.kisi_sayisi,
             "toplam_ucret": self.toplam_ucret,
             "durum": self.durum,
+            "indirim": self.indirim,
         }
 
     @classmethod
@@ -138,4 +143,6 @@ class Reservation:
             kisi_sayisi=int(data["kisi_sayisi"]),
             toplam_ucret=float(data["toplam_ucret"]),
             durum=data.get("durum", STATUS_ACTIVE),
+            # Eski kayıtlarda indirim alanı yoktur; indirimsiz (0) sayılır.
+            indirim=float(data.get("indirim", 0.0)),
         )
