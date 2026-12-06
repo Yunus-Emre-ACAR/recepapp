@@ -1,0 +1,380 @@
+"""Otel rezervasyon sistemi için birim testleri (unittest).
+
+Testler gerçek data/ klasörüne dokunmaz; her test kendi geçici
+klasörünü (tests/_tmp_data) oluşturur ve sonunda siler.
+Geçmiş tarih kontrolü olduğu için tarihler bugüne göre hesaplanır.
+"""
+
+import json
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+import storage
+import validators
+from hotel import Hotel
+from models import STATUS_ACTIVE, STATUS_CANCELLED, Reservation, Room, date_to_str
+from validators import ValidationError
+
+TMP_DIR = Path(__file__).parent / "_tmp_data"
+PHONE = "05321234567"
+
+
+def day(n: int) -> date:
+    """Bugünden n gün sonrasının tarihini döndürür (gün 10 = bugün+10)."""
+    return date.today() + timedelta(days=n)
+
+
+def remove_tmp_dir() -> None:
+    """Geçici klasördeki dosyaları ve klasörün kendisini siler."""
+    if TMP_DIR.exists():
+        for file in TMP_DIR.iterdir():
+            file.unlink()
+        TMP_DIR.rmdir()
+
+
+class HotelTestCase(unittest.TestCase):
+    """Her test için geçici klasör ve 3 odalı bir otel kurar."""
+
+    def setUp(self) -> None:
+        """Geçici klasörü oluşturur; 101 tek, 102 çift, 201 aile odası ekler."""
+        remove_tmp_dir()
+        TMP_DIR.mkdir()
+        self.hotel = Hotel(data_dir=TMP_DIR)
+        self.hotel.add_room(101, "tek", 1, 1000)
+        self.hotel.add_room(102, "çift", 2, 1500)
+        self.hotel.add_room(201, "aile", 4, 2500)
+
+    def tearDown(self) -> None:
+        """Geçici klasörü siler."""
+        remove_tmp_dir()
+
+    def _make_reservation(self, oda_no, gun_giris, gun_cikis, kisi=1) -> Reservation:
+        """Verilen oda ve gün aralığı için örnek bir rezervasyon oluşturur."""
+        return self.hotel.create_reservation(
+            "Ali", "Yılmaz", PHONE, oda_no, day(gun_giris), day(gun_cikis), kisi
+        )
+
+    def _add_raw_reservation(
+        self, oda_no, gun_giris, gun_cikis, telefon=PHONE, kisi=1, durum=STATUS_ACTIVE
+    ) -> Reservation:
+        """Geçmiş/bugün tarihli rezervasyonu doğrulamayı atlayarak doğrudan listeye ekler."""
+        rez = Reservation(
+            len(self.hotel.reservations) + 1, "Ali", "Yılmaz", telefon, oda_no,
+            day(gun_giris), day(gun_cikis), kisi, 1000, durum,
+        )
+        self.hotel.reservations.append(rez)
+        return rez
+
+
+class OverlapTests(HotelTestCase):
+    """Tarih çakışması kuralları."""
+
+    def test_overlapping_dates_conflict(self) -> None:
+        """10-15 ile 12-17 çakışır; aynı odaya ikinci rezervasyon reddedilir."""
+        self.assertTrue(Hotel.dates_overlap(day(10), day(15), day(12), day(17)))
+        self._make_reservation(101, 10, 15)
+        with self.assertRaises(ValidationError):
+            self._make_reservation(101, 12, 17)
+
+    def test_checkout_day_is_available(self) -> None:
+        """10-15 ile 15-17 çakışmaz; çıkış günü müsait olduğu için oluşur."""
+        self.assertFalse(Hotel.dates_overlap(day(10), day(15), day(15), day(17)))
+        self._make_reservation(101, 10, 15)
+        yeni = self._make_reservation(101, 15, 17)
+        self.assertEqual(yeni.giris, day(15))
+
+    def test_cancelled_reservation_is_ignored(self) -> None:
+        """İptal edilen rezervasyon çakışma sayılmaz."""
+        rez = self._make_reservation(101, 10, 15)
+        self.assertFalse(self.hotel.is_room_available(101, day(12), day(17)))
+        self.hotel.cancel_reservation(rez.id)
+        self.assertTrue(self.hotel.is_room_available(101, day(12), day(17)))
+        self.assertIsNotNone(self._make_reservation(101, 12, 17))
+
+    def test_update_does_not_conflict_with_itself(self) -> None:
+        """Güncellemede rezervasyon kendisiyle çakışmaz (aynı ve kaydırılmış tarih)."""
+        rez = self._make_reservation(101, 10, 15)
+        self.hotel.update_reservation(rez.id, "Ali", "Yılmaz", PHONE, 101, day(10), day(15), 1)
+        guncel = self.hotel.update_reservation(
+            rez.id, "Ali", "Yılmaz", PHONE, 101, day(11), day(16), 1
+        )
+        self.assertEqual((guncel.giris, guncel.cikis), (day(11), day(16)))
+
+    def test_update_conflicting_with_other_is_rejected(self) -> None:
+        """Başka bir rezervasyonla çakışacak güncelleme reddedilir."""
+        self._make_reservation(101, 10, 15)
+        diger = self._make_reservation(101, 20, 25)
+        with self.assertRaises(ValidationError):
+            self.hotel.update_reservation(
+                diger.id, "Ali", "Yılmaz", PHONE, 101, day(12), day(22), 1
+            )
+        self.assertEqual(self.hotel.get_reservation(diger.id).giris, day(20))
+
+
+class CapacityTests(HotelTestCase):
+    """Kapasite kontrolleri."""
+
+    def test_capacity_exceeded_on_create(self) -> None:
+        """Kapasitesi 1 olan odaya 2 kişilik rezervasyon yapılamaz."""
+        with self.assertRaises(ValidationError):
+            self._make_reservation(101, 10, 15, kisi=2)
+
+    def test_capacity_exceeded_on_update(self) -> None:
+        """Güncellemede kişi sayısını kapasitenin üstüne çıkarmak reddedilir."""
+        rez = self._make_reservation(102, 10, 15, kisi=2)
+        with self.assertRaises(ValidationError):
+            self.hotel.update_reservation(
+                rez.id, "Ali", "Yılmaz", PHONE, 102, day(10), day(15), 3
+            )
+        self.assertEqual(self.hotel.get_reservation(rez.id).kisi_sayisi, 2)
+
+
+class RoomTests(HotelTestCase):
+    """Oda ekleme ve silme kuralları."""
+
+    def test_duplicate_room_number_rejected(self) -> None:
+        """Aynı oda numarası ikinci kez eklenemez."""
+        with self.assertRaises(ValidationError):
+            self.hotel.add_room(101, "suit", 2, 5000)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+    def test_room_with_active_reservation_cannot_be_deleted(self) -> None:
+        """Aktif rezervasyonlu oda silinemez; iptalden sonra silinebilir."""
+        rez = self._make_reservation(101, 10, 15)
+        with self.assertRaises(ValidationError):
+            self.hotel.delete_room(101)
+        self.hotel.cancel_reservation(rez.id)
+        self.hotel.delete_room(101)
+        self.assertEqual(self.hotel.total_rooms(), 2)
+
+    def test_room_with_finished_stay_can_be_deleted(self) -> None:
+        """Çıkışı bugün veya geçmişte olan rezervasyon odanın silinmesini engellemez."""
+        self._add_raw_reservation(101, -3, 0)
+        self._add_raw_reservation(102, -5, -2)
+        self.hotel.delete_room(101)
+        self.assertEqual(self.hotel.total_rooms(), 2)
+        self.hotel.delete_room(102)
+        self.assertEqual(self.hotel.total_rooms(), 1)
+
+    def test_room_with_ongoing_stay_cannot_be_deleted(self) -> None:
+        """Bugünü içeren (devam eden) konaklaması olan oda silinemez."""
+        self._add_raw_reservation(101, -1, 2)
+        with self.assertRaises(ValidationError):
+            self.hotel.delete_room(101)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+    def test_update_room_capacity_respects_future_reservations(self) -> None:
+        """Geçmişte biten 2 kişilik rezervasyon kapasite düşürmeyi engellemez; gelecekteki engeller."""
+        self._add_raw_reservation(102, -5, -2, kisi=2)
+        self.hotel.update_room(102, "çift", 1, 1500)
+        self.assertEqual(self.hotel.get_room(102).kapasite, 1)
+        self.hotel.update_room(102, "çift", 2, 1500)
+        self._add_raw_reservation(102, 5, 7, kisi=2)
+        with self.assertRaises(ValidationError):
+            self.hotel.update_room(102, "çift", 1, 1500)
+
+    def test_add_room_accepts_raw_text(self) -> None:
+        """GUI'den gelen ham metinler (oda no, kapasite, fiyat) kabul edilir."""
+        oda = self.hotel.add_room("301", "SUIT", "2", "3000,5")
+        self.assertEqual((oda.no, oda.tip, oda.kapasite, oda.gecelik_fiyat), (301, "suit", 2, 3000.5))
+
+
+class OccupancyTests(HotelTestCase):
+    """Doluluk hesapları."""
+
+    def test_occupancy_rate_15_of_20(self) -> None:
+        """20 odadan 15'i doluysa doluluk oranı %75 olur."""
+        for no in range(301, 318):  # 17 oda daha: toplam 20
+            self.hotel.add_room(no, "tek", 1, 1000)
+        dolu_odalar = [101, 102, 201] + list(range(301, 313))  # 15 oda
+        for no in dolu_odalar:
+            self._make_reservation(no, 10, 15)
+        tarih = day(12)
+        self.assertEqual(self.hotel.total_rooms(), 20)
+        self.assertEqual(self.hotel.occupancy_rate(tarih), 75.0)
+        self.assertEqual(len(self.hotel.occupied_rooms_on(tarih)), 15)
+        self.assertEqual(len(self.hotel.empty_rooms_on(tarih)), 5)
+
+    def test_checkout_day_is_empty(self) -> None:
+        """Çıkış günü oda dolu sayılmaz; veriler ham metin tarihle de sorgulanır."""
+        self._make_reservation(101, 10, 15)
+        self.assertAlmostEqual(self.hotel.occupancy_rate(date_to_str(day(14))), 100 / 3)
+        self.assertEqual(self.hotel.occupancy_rate(date_to_str(day(15))), 0.0)
+
+
+class ReservationTests(HotelTestCase):
+    """Rezervasyon id, ücret, arama ve istatistik testleri."""
+
+    def test_ids_are_unique_after_cancel(self) -> None:
+        """İlk id 1'dir; iptalden sonra yeni id tekrar etmez (max+1)."""
+        ilk = self._make_reservation(101, 10, 15)
+        ikinci = self._make_reservation(102, 10, 15)
+        self.hotel.cancel_reservation(ikinci.id)
+        ucuncu = self._make_reservation(102, 20, 25)
+        self.assertEqual((ilk.id, ikinci.id, ucuncu.id), (1, 2, 3))
+
+    def test_nights_and_price_are_calculated(self) -> None:
+        """Gece sayısı ve toplam ücret (gece * gecelik fiyat) hesaplanır."""
+        self.assertEqual(self.hotel.calculate_nights(day(10), day(15)), 5)
+        rez = self._make_reservation(102, 10, 13, kisi=2)
+        self.assertEqual(rez.toplam_ucret, 3 * 1500)
+        self.assertEqual(self.hotel.calculate_price(102, day(10), day(13)), 4500)
+
+    def test_search_reservations(self) -> None:
+        """Rezervasyon no, ad, telefon ve oda numarası ile arama yapılır."""
+        rez = self._make_reservation(201, 10, 15)
+        self._make_reservation(101, 10, 15)
+        for sorgu in (str(rez.id), "ali yılmaz", "yılm", "0532 123", "201"):
+            sonuc = self.hotel.search_reservations(sorgu)
+            self.assertIn(rez, sonuc, f"Sorgu bulunamadı: {sorgu}")
+        self.assertEqual(self.hotel.search_reservations("yok kimse"), [])
+
+    def test_statistics_exclude_cancelled(self) -> None:
+        """Toplam/aktif/iptal sayıları doğrudur; gelir iptalleri hariç tutar."""
+        self._make_reservation(101, 10, 12)  # 2 gece * 1000
+        iptal = self._make_reservation(102, 10, 12, kisi=2)  # 2 gece * 1500
+        self._make_reservation(201, 10, 11)  # 1 gece * 2500
+        self.hotel.cancel_reservation(iptal.id)
+        self.assertEqual(self.hotel.count_reservations(), 3)
+        self.assertEqual(self.hotel.count_reservations(STATUS_ACTIVE), 2)
+        self.assertEqual(self.hotel.count_reservations(STATUS_CANCELLED), 1)
+        self.assertEqual(self.hotel.total_revenue(), 2000 + 2500)
+
+
+class CustomerCountTests(HotelTestCase):
+    """Konaklayan müşteri sayısı (farklı telefon sayısı)."""
+
+    def test_customer_count_counts_only_current_guests(self) -> None:
+        """Sadece o tarihte konaklayan, iptal edilmemiş farklı müşteriler sayılır."""
+        self._add_raw_reservation(101, -1, 2, telefon="05321234567")
+        self._add_raw_reservation(102, 0, 3, telefon="05339876543")
+        self._add_raw_reservation(201, 5, 7, telefon="05441112233")
+        self._add_raw_reservation(
+            201, -1, 2, telefon="05551112233", durum=STATUS_CANCELLED
+        )
+        self.assertEqual(self.hotel.customer_count(), 2)
+        self.assertEqual(self.hotel.get_summary(date.today())["musteri_sayisi"], 2)
+        self.assertEqual(self.hotel.customer_count(day(5)), 1)
+
+    def test_same_phone_with_two_rooms_counts_once(self) -> None:
+        """Aynı telefonla bugün iki oda tutan müşteri 1 sayılır."""
+        self._add_raw_reservation(101, -1, 2)
+        self._add_raw_reservation(102, 0, 3)
+        self.assertEqual(self.hotel.customer_count(), 1)
+
+
+class ValidationTests(HotelTestCase):
+    """Hatalı girişlerde ValidationError fırlatılır."""
+
+    def test_invalid_dates(self) -> None:
+        """Hatalı tarih metinleri reddedilir."""
+        for metin in ("32.13.2026", "abc", ""):
+            with self.assertRaises(ValidationError):
+                validators.parse_date(metin)
+            with self.assertRaises(ValidationError):
+                self.hotel.create_reservation(
+                    "Ali", "Yılmaz", PHONE, 101, metin, day(15), 1
+                )
+
+    def test_checkout_not_after_checkin(self) -> None:
+        """Çıkış tarihi girişten sonra olmalıdır (eşit de olamaz)."""
+        for cikis in (10, 9):
+            with self.assertRaises(ValidationError):
+                self._make_reservation(101, 10, cikis)
+
+    def test_past_date_rejected(self) -> None:
+        """Geçmiş giriş tarihi reddedilir."""
+        with self.assertRaises(ValidationError):
+            self._make_reservation(101, -3, 2)
+
+    def test_invalid_guest_count(self) -> None:
+        """Kişi sayısı pozitif tam sayı olmalıdır."""
+        for kisi in ("abc", "0", "-1", "2.5"):
+            with self.assertRaises(ValidationError):
+                validators.parse_positive_int(kisi, "Kişi sayısı")
+            with self.assertRaises(ValidationError):
+                self._make_reservation(201, 10, 15, kisi=kisi)
+
+    def test_invalid_phone(self) -> None:
+        """Hatalı telefon numaraları reddedilir."""
+        gecersizler = (
+            "123", "abcdefghijk", "053212345678901", "", "0532 123 45 67",
+            "5321234567", "+905321234567", "0532123456a", "053212345678",
+        )
+        for telefon in gecersizler:
+            with self.assertRaises(ValidationError):
+                validators.validate_phone(telefon)
+            with self.assertRaises(ValidationError):
+                self.hotel.create_reservation(
+                    "Ali", "Yılmaz", telefon, 101, day(10), day(15), 1
+                )
+
+    def test_valid_phone(self) -> None:
+        """11 haneli ve 0 ile başlayan telefonlar kabul edilir, aynen döner."""
+        for telefon in ("05321234567", "02121234567"):
+            self.assertEqual(validators.validate_phone(telefon), telefon)
+
+    def test_empty_name_rejected(self) -> None:
+        """Boş veya sadece boşluk olan ad reddedilir."""
+        for ad in ("", "   "):
+            with self.assertRaises(ValidationError):
+                self.hotel.create_reservation(
+                    ad, "Yılmaz", PHONE, 101, day(10), day(15), 1
+                )
+
+    def test_unknown_room_rejected(self) -> None:
+        """Olmayan odaya rezervasyon yapılamaz."""
+        with self.assertRaises(ValidationError):
+            self._make_reservation(999, 10, 15)
+
+    def test_raw_text_dates_are_accepted(self) -> None:
+        """GUI'den gelen ham 'GG.AA.YYYY' metinleri kabul edilir."""
+        rez = self.hotel.create_reservation(
+            "Ali", "Yılmaz", PHONE, "101", date_to_str(day(10)), date_to_str(day(12)), "1"
+        )
+        self.assertEqual((rez.giris, rez.cikis, rez.oda_no), (day(10), day(12), 101))
+
+
+class StorageTests(HotelTestCase):
+    """Dosyadan okuma/yazma ve kalıcılık."""
+
+    def test_missing_file_does_not_crash(self) -> None:
+        """Eksik dosyada boş liste ve hata mesajı döner."""
+        yok = TMP_DIR / "yok.json"
+        for yukle in (storage.load_rooms, storage.load_reservations):
+            liste, mesaj = yukle(yok)
+            self.assertEqual(liste, [])
+            self.assertIsNotNone(mesaj)
+
+    def test_corrupt_json_does_not_crash(self) -> None:
+        """Bozuk JSON'da çökmez; Hotel boş açılır ve load_errors dolar."""
+        (TMP_DIR / "rooms.json").write_text("{bozuk", encoding="utf-8")
+        (TMP_DIR / "reservations.json").write_text("{bozuk", encoding="utf-8")
+        for yukle, dosya in (
+            (storage.load_rooms, "rooms.json"),
+            (storage.load_reservations, "reservations.json"),
+        ):
+            liste, mesaj = yukle(TMP_DIR / dosya)
+            self.assertEqual(liste, [])
+            self.assertIsNotNone(mesaj)
+        yeni = Hotel(data_dir=TMP_DIR)
+        self.assertEqual((yeni.rooms, yeni.reservations), ([], []))
+        self.assertEqual(len(yeni.load_errors), 2)
+
+    def test_reservations_persist_across_hotels(self) -> None:
+        """Aynı klasörle açılan yeni Hotel kayıtlı rezervasyon ve odaları yükler."""
+        rez = self._make_reservation(102, 10, 15, kisi=2)
+        yeni = Hotel(data_dir=TMP_DIR)
+        self.assertEqual(yeni.load_errors, [])
+        self.assertEqual(yeni.get_reservation(rez.id), rez)
+        self.assertEqual(yeni.total_rooms(), 3)
+
+    def test_saved_file_is_valid_json(self) -> None:
+        """Kaydedilen oda dosyası geçerli JSON'dur ve oda sayısı kadar kayıt içerir."""
+        veri = json.loads((TMP_DIR / "rooms.json").read_text(encoding="utf-8"))
+        self.assertEqual([Room.from_dict(d) for d in veri], self.hotel.rooms)
+
+
+if __name__ == "__main__":
+    unittest.main()
