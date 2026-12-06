@@ -68,6 +68,19 @@ class Hotel:
             raise ValidationError(f"{no} numaralı oda bulunamadı.")
         return room
 
+    def get_rooms(self) -> list[Room]:
+        """Tüm odaları oda numarası sırasıyla (liste kopyası olarak) döner."""
+        return list(self.rooms)
+
+    def rooms_for_guests(self, kisi_sayisi: int | str) -> list[Room]:
+        """Kapasitesi kişi sayısına yeten odaları oda numarası sırasıyla döner; kişi sayısı boş veya geçersizse tüm odaları döner."""
+        try:
+            kisi_sayisi = parse_positive_int(kisi_sayisi, "Kişi sayısı")
+        except ValidationError:
+            # Kullanıcı kişi sayısını yazarken ("", "a", "0") hata penceresi çıkmasın diye tüm odalar gösterilir.
+            return self.get_rooms()
+        return [room for room in self.rooms if room.kapasite >= kisi_sayisi]
+
     def add_room(self, no: int | str, tip: str, kapasite: int | str, gecelik_fiyat: float | str) -> Room:
         """Yeni oda ekler ve rooms.json dosyasına kaydeder."""
         no = parse_positive_int(no, "Oda numarası")
@@ -130,10 +143,7 @@ class Hotel:
         """Kapasitesi yeten ve tarihlerde boş olan odaları oda numarası sırasıyla döner."""
         giris, cikis = self._parse_stay(giris, cikis, check_past=True)
         kisi_sayisi = parse_positive_int(kisi_sayisi, "Kişi sayısı")
-        return [
-            room for room in self.rooms
-            if room.kapasite >= kisi_sayisi and self.is_room_available(room.no, giris, cikis)
-        ]
+        return [room for room in self.rooms_for_guests(kisi_sayisi) if self.is_room_available(room.no, giris, cikis)]
 
     # ------------------------------------------------------------------
     # Rezervasyonlar
@@ -149,24 +159,29 @@ class Hotel:
         kisi_sayisi: int | str,
     ) -> Reservation:
         """Bilgileri doğrular, yeni rezervasyon oluşturur ve kaydeder."""
-        ad, soyad, telefon = self._validate_guest(ad, soyad, telefon)
-        room = self.get_room(oda_no)
-        giris, cikis = self._parse_stay(giris, cikis, check_past=True)
-        kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi)
-        rez = Reservation(
-            id=self._next_reservation_id(),
-            ad=ad,
-            soyad=soyad,
-            telefon=telefon,
-            oda_no=room.no,
-            giris=giris,
-            cikis=cikis,
-            kisi_sayisi=kisi_sayisi,
-            toplam_ucret=self.calculate_price(room.no, giris, cikis),
-        )
+        rez = self._build_reservation(ad, soyad, telefon, oda_no, giris, cikis, kisi_sayisi)
         self.reservations.append(rez)
         self._save_reservations()
         return rez
+
+    def preview_reservation(
+        self,
+        ad: str,
+        soyad: str,
+        telefon: str,
+        oda_no: int | str,
+        giris: date | str,
+        cikis: date | str,
+        kisi_sayisi: int | str,
+    ) -> dict:
+        """Rezervasyonu create_reservation ile aynı kurallarla doğrular ama kaydetmez; onay için özet döner."""
+        return self._reservation_summary(
+            self._build_reservation(ad, soyad, telefon, oda_no, giris, cikis, kisi_sayisi)
+        )
+
+    def reservation_details(self, rez_id: int | str) -> dict:
+        """Numarası verilen rezervasyonun gece sayısı, gecelik fiyatı ve oda tipiyle birlikte özetini döner."""
+        return self._reservation_summary(self.get_reservation(rez_id))
 
     def get_reservation(self, rez_id: int | str) -> Reservation:
         """Numarası verilen rezervasyonu döner; yoksa hata verir."""
@@ -351,6 +366,38 @@ class Hotel:
         if not self.is_room_available(room.no, giris, cikis, haric_rez_id):
             raise ValidationError(f"{room.no} numaralı oda seçilen tarihlerde dolu.")
         return kisi_sayisi
+
+    def _build_reservation(
+        self, ad, soyad, telefon, oda_no, giris, cikis, kisi_sayisi
+    ) -> Reservation:
+        """Bilgileri doğrulayıp yeni Reservation nesnesi üretir; listeye eklemez ve kaydetmez."""
+        ad, soyad, telefon = self._validate_guest(ad, soyad, telefon)
+        room = self.get_room(oda_no)
+        giris, cikis = self._parse_stay(giris, cikis, check_past=True)
+        kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi)
+        return Reservation(
+            id=self._next_reservation_id(),
+            ad=ad,
+            soyad=soyad,
+            telefon=telefon,
+            oda_no=room.no,
+            giris=giris,
+            cikis=cikis,
+            kisi_sayisi=kisi_sayisi,
+            toplam_ucret=self.calculate_price(room.no, giris, cikis),
+        )
+
+    def _reservation_summary(self, rez: Reservation) -> dict:
+        """Rezervasyonu GUI için sözlüğe çevirir; gece, gecelik fiyat ve oda tipini ekler."""
+        summary = rez.to_dict()
+        gece = self.calculate_nights(rez.giris, rez.cikis)
+        summary["gece"] = gece
+        # Oda fiyatı sonradan değişebilir; rezervasyon anındaki fiyat toplamdan türetilir ki toplamla tutarlı kalsın.
+        summary["gecelik_fiyat"] = rez.toplam_ucret / gece
+        # Bitmiş rezervasyonun odası silinmiş olabilir.
+        room = self._find_room(rez.oda_no)
+        summary["oda_tipi"] = room.tip if room is not None else "-"
+        return summary
 
     def _next_reservation_id(self) -> int:
         """Yeni benzersiz rezervasyon numarası üretir (iptaller dahil en büyük id + 1)."""

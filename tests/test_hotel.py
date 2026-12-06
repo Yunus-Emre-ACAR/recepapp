@@ -376,5 +376,105 @@ class StorageTests(HotelTestCase):
         self.assertEqual([Room.from_dict(d) for d in veri], self.hotel.rooms)
 
 
+class PreviewAndDetailsTests(HotelTestCase):
+    """Önizleme, rezervasyon detayı ve oda listesi."""
+
+    def _preview(self, oda_no=102, gun_giris=10, gun_cikis=13, kisi=2) -> dict:
+        """Geçerli bir önizleme özeti üretir."""
+        return self.hotel.preview_reservation(
+            "Ali", "Yılmaz", PHONE, oda_no, day(gun_giris), day(gun_cikis), kisi
+        )
+
+    def test_preview_returns_summary_without_saving(self) -> None:
+        """Önizleme doğru özeti döner; rezervasyon eklemez ve dosya oluşturmaz."""
+        self.assertFalse((TMP_DIR / "reservations.json").exists())
+        ozet = self._preview()
+        self.assertEqual(ozet["oda_no"], 102)
+        self.assertEqual(ozet["oda_tipi"], "çift")
+        self.assertEqual(ozet["giris"], date_to_str(day(10)))
+        self.assertEqual(ozet["cikis"], date_to_str(day(13)))
+        self.assertEqual(ozet["gece"], 3)
+        self.assertEqual(ozet["gecelik_fiyat"], 1500)
+        self.assertEqual(ozet["toplam_ucret"], 4500)
+        self.assertEqual(ozet["kisi_sayisi"], 2)
+        self.assertEqual(self.hotel.reservations, [])
+        self.assertFalse((TMP_DIR / "reservations.json").exists())
+
+    def test_preview_accepts_raw_text_input(self) -> None:
+        """Önizleme formdan gelen ham metinleri (\"102\", \"2\", GG.AA.YYYY) kabul eder."""
+        ozet = self.hotel.preview_reservation(
+            "Ali", "Yılmaz", PHONE, "102", date_to_str(day(10)), date_to_str(day(12)), "2"
+        )
+        self.assertEqual((ozet["oda_no"], ozet["kisi_sayisi"], ozet["gece"]), (102, 2, 2))
+
+    def test_preview_invalid_input_raises(self) -> None:
+        """Kapasite aşımı ve çakışan tarihte hata verir; rezervasyon sayısı değişmez."""
+        with self.assertRaises(ValidationError):
+            self._preview(oda_no=101, kisi=2)
+        self._make_reservation(102, 10, 15, kisi=2)
+        with self.assertRaises(ValidationError):
+            self._preview(oda_no=102, gun_giris=12, gun_cikis=17)
+        self.assertEqual(len(self.hotel.reservations), 1)
+
+    def test_reservation_details(self) -> None:
+        """Detay gece, gecelik fiyat, oda tipi ve durumu içerir; iptal sonrası durum değişir."""
+        rez = self._make_reservation(201, 10, 12, kisi=3)
+        ozet = self.hotel.reservation_details(rez.id)
+        self.assertEqual(ozet["gece"], 2)
+        self.assertEqual(ozet["gecelik_fiyat"], 2500)
+        self.assertEqual(ozet["oda_tipi"], "aile")
+        self.assertEqual(ozet["durum"], STATUS_ACTIVE)
+        self.hotel.cancel_reservation(rez.id)
+        self.assertEqual(self.hotel.reservation_details(rez.id)["durum"], STATUS_CANCELLED)
+
+    def test_reservation_details_unknown_id_raises(self) -> None:
+        """Olmayan rezervasyon numarası hata verir."""
+        with self.assertRaises(ValidationError):
+            self.hotel.reservation_details(99)
+
+    def test_nightly_price_stays_as_booked(self) -> None:
+        """Oda fiyatı sonradan değişse de detaydaki gecelik fiyat rezervasyon anındaki kalır."""
+        rez = self._make_reservation(102, 10, 12, kisi=2)
+        self.hotel.update_room(102, "çift", 2, 3000)
+        ozet = self.hotel.reservation_details(rez.id)
+        self.assertEqual(ozet["gecelik_fiyat"], 1500)
+        self.assertEqual(ozet["toplam_ucret"], 3000)
+
+    def test_get_rooms_sorted_and_copy(self) -> None:
+        """Odalar numara sırasıyla döner; dönen listeyi değiştirmek otelin listesini etkilemez."""
+        odalar = self.hotel.get_rooms()
+        self.assertEqual([room.no for room in odalar], [101, 102, 201])
+        odalar.clear()
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+
+class RoomsForGuestsTests(HotelTestCase):
+    def _numbers(self, kisi) -> list[int]:
+        return [room.no for room in self.hotel.rooms_for_guests(kisi)]
+
+    def test_capacity_filter(self) -> None:
+        """Kapasitesi yeten odalar numara sırasıyla döner."""
+        self.assertEqual(self._numbers(2), [102, 201])
+        self.assertEqual(self._numbers(1), [101, 102, 201])
+        self.assertEqual(self._numbers(5), [])
+
+    def test_text_input(self) -> None:
+        """Metin olarak girilen kişi sayısı (boşluklu da) sayı gibi çalışır."""
+        self.assertEqual(self._numbers("2"), [102, 201])
+        self.assertEqual(self._numbers(" 2 "), [102, 201])
+
+    def test_invalid_input_returns_all_rooms(self) -> None:
+        """Boş veya geçersiz girdide hata fırlatılmaz, tüm odalar döner."""
+        for kisi in ("", "abc", "0", "-1", None, "2.5"):
+            with self.subTest(kisi=kisi):
+                self.assertEqual(self._numbers(kisi), [101, 102, 201])
+
+    def test_returned_list_is_a_copy(self) -> None:
+        """Dönen liste değiştirilirse otelin odaları bozulmaz."""
+        self.hotel.rooms_for_guests(1).clear()
+        self.hotel.rooms_for_guests("abc").clear()
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
