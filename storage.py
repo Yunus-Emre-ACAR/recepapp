@@ -32,18 +32,28 @@ def _read_json(path: Path) -> tuple[object, str | None]:
         return None, f"{ad} dosyası bozuk (geçersiz JSON)."
 
 
+def _convert(kayit, from_dict):
+    """Tek kaydı from_dict ile nesneye çevirir; kayıt bozuksa None döner."""
+    try:
+        return from_dict(kayit)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def _read_json_list(path: Path, from_dict) -> tuple[list, str | None]:
-    """JSON listesini okuyup her kaydı from_dict ile nesneye çevirir; hata olursa ([], mesaj) döner."""
+    """JSON listesini okuyup sağlam kayıtları nesneye çevirir; bozuk kayıtları atlar ve mesajla bildirir."""
     ad = path.name
     data, hata = _read_json(path)
     if hata is not None:
         return [], f"{hata} {_SUFFIX}"
     if not isinstance(data, list):
         return [], f"{ad} dosyası bozuk (kök eleman liste olmalıdır). {_SUFFIX}"
-    try:
-        return [from_dict(kayit) for kayit in data], None
-    except (KeyError, ValueError, TypeError, AttributeError):
-        return [], f"{ad} dosyasındaki kayıtlar bozuk (eksik veya hatalı alan). {_SUFFIX}"
+    items = [_convert(kayit, from_dict) for kayit in data]
+    good = [item for item in items if item is not None]
+    atlanan = len(items) - len(good)
+    if atlanan:
+        return good, f"{ad} dosyasındaki {atlanan} kayıt bozuk olduğu için atlandı (eksik veya hatalı alan)."
+    return good, None
 
 
 def _write_json_list(items: list, path: Path) -> None:
@@ -53,7 +63,11 @@ def _write_json_list(items: list, path: Path) -> None:
         text = json.dumps([item.to_dict() for item in items], ensure_ascii=False, indent=4)
         path.write_text(text, encoding="utf-8")
     except OSError as hata:
-        raise StorageError(f"{path.name} dosyasına kaydedilemedi: {hata}") from hata
+        # Sistemin İngilizce hata metni yerine kullanıcıya Türkçe açıklama gösterilir.
+        raise StorageError(
+            f"{path.name} dosyasına kaydedilemedi; değişiklik yapılmadı. "
+            "Dosyanın yazılabilir olduğunu ve diskte yer bulunduğunu kontrol edin."
+        ) from hata
 
 
 def load_rooms(path: Path = ROOMS_FILE) -> tuple[list[Room], str | None]:

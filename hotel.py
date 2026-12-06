@@ -35,9 +35,9 @@ class Hotel:
         self.reservations_file = data_dir / "reservations.json"
         # Yönetici dosyası burada okunmaz; check_admin her çağrıda okur.
         self.admin_file = data_dir / "admin.json"
-        self.rooms, rooms_error = load_rooms(self.rooms_file)
+        rooms, rooms_error = load_rooms(self.rooms_file)
+        self.rooms = self._sorted_rooms(rooms)
         self.reservations, reservations_error = load_reservations(self.reservations_file)
-        self._sort_rooms()
         # Yükleme hataları programı durdurmaz; GUI bunları kullanıcıya gösterir.
         self.load_errors = [error for error in (rooms_error, reservations_error) if error is not None]
 
@@ -90,9 +90,7 @@ class Hotel:
         if self._find_room(no) is not None:
             raise ValidationError(f"{no} numaralı oda zaten mevcut.")
         room = Room(no, tip, kapasite, gecelik_fiyat)
-        self.rooms.append(room)
-        self._sort_rooms()
-        self._save_rooms()
+        self._save_rooms(self._sorted_rooms(self.rooms + [room]))
         return room
 
     def update_room(self, no: int | str, tip: str, kapasite: int | str, gecelik_fiyat: float | str) -> Room:
@@ -106,11 +104,10 @@ class Hotel:
                 f"Yeni kapasite ({kapasite}), odanın devam eden veya gelecekteki rezervasyonlarındaki "
                 f"en yüksek kişi sayısından ({max_guests}) küçük olamaz."
             )
-        room.tip = tip
-        room.kapasite = kapasite
-        room.gecelik_fiyat = gecelik_fiyat
-        self._save_rooms()
-        return room
+        # Eski nesne değiştirilmez; yazma başarısız olursa bellek eski hâlinde kalsın diye yeni nesne kurulur.
+        updated = Room(room.no, tip, kapasite, gecelik_fiyat)
+        self._save_rooms(self._replaced(self.rooms, room, updated))
+        return updated
 
     def delete_room(self, no: int | str) -> Room:
         """Devam eden veya gelecekteki rezervasyonu olmayan odayı siler, dosyayı günceller ve silinen odayı döner.
@@ -122,8 +119,7 @@ class Hotel:
             raise ValidationError(
                 f"{room.no} numaralı odanın devam eden veya gelecekteki bir rezervasyonu olduğu için silinemez."
             )
-        self.rooms.remove(room)
-        self._save_rooms()
+        self._save_rooms([other for other in self.rooms if other is not room])
         return room
 
     # ------------------------------------------------------------------
@@ -163,8 +159,7 @@ class Hotel:
     ) -> Reservation:
         """Bilgileri doğrular, yeni rezervasyon oluşturur ve kaydeder."""
         rez = self._build_reservation(ad, soyad, telefon, oda_no, giris, cikis, kisi_sayisi)
-        self.reservations.append(rez)
-        self._save_reservations()
+        self._save_reservations(self.reservations + [rez])
         return rez
 
     def preview_reservation(
@@ -199,9 +194,10 @@ class Hotel:
         rez = self.get_reservation(rez_id)
         if rez.durum == STATUS_CANCELLED:
             raise ValidationError(f"{rez.id} numaralı rezervasyon zaten iptal edilmiş.")
-        rez.durum = STATUS_CANCELLED
-        self._save_reservations()
-        return rez
+        # Diğer alanları aynı, yalnızca durumu "iptal" olan yeni bir nesne kurulur.
+        cancelled = Reservation.from_dict({**rez.to_dict(), "durum": STATUS_CANCELLED})
+        self._save_reservations(self._replaced(self.reservations, rez, cancelled))
+        return cancelled
 
     def update_reservation(
         self,
@@ -221,21 +217,25 @@ class Hotel:
         ad, soyad, telefon = self._validate_guest(ad, soyad, telefon)
         room = self.get_room(oda_no)
         giris, cikis = self._parse_stay(giris, cikis)
-        # Devam eden bir konaklamanın giriş tarihi geçmişte kalabilir; yalnızca değiştiyse kontrol edilir.
-        if giris != rez.giris:
-            validate_not_past(giris)
+        # Devam eden/bitmiş konaklamanın eski tarihleri geçmişte kalabilir; yalnızca değişen tarih kontrol edilir.
+        self._check_changed_not_past(giris, rez.giris, "Giriş tarihi")
+        self._check_changed_not_past(cikis, rez.cikis, "Çıkış tarihi")
         # Rezervasyon kendi eski tarihleriyle çakışmasın diye kendi id'si hariç tutulur.
         kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi, haric_rez_id=rez.id)
-        rez.ad = ad
-        rez.soyad = soyad
-        rez.telefon = telefon
-        rez.oda_no = room.no
-        rez.giris = giris
-        rez.cikis = cikis
-        rez.kisi_sayisi = kisi_sayisi
-        rez.toplam_ucret = self.calculate_price(room.no, giris, cikis)
-        self._save_reservations()
-        return rez
+        updated = Reservation(
+            id=rez.id,
+            ad=ad,
+            soyad=soyad,
+            telefon=telefon,
+            oda_no=room.no,
+            giris=giris,
+            cikis=cikis,
+            kisi_sayisi=kisi_sayisi,
+            toplam_ucret=self.calculate_price(room.no, giris, cikis),
+            durum=rez.durum,
+        )
+        self._save_reservations(self._replaced(self.reservations, rez, updated))
+        return updated
 
     def search_reservations(self, sorgu: str | None) -> list[Reservation]:
         """Rezervasyon no, ad soyad, telefon veya oda numarasına göre arama yapar."""
@@ -364,9 +364,15 @@ class Hotel:
                 return room
         return None
 
-    def _sort_rooms(self) -> None:
-        """Odaları oda numarasına göre sıralar."""
-        self.rooms.sort(key=lambda room: room.no)
+    @staticmethod
+    def _sorted_rooms(rooms: list[Room]) -> list[Room]:
+        """Odaların oda numarasına göre sıralanmış yeni bir listesini döner."""
+        return sorted(rooms, key=lambda room: room.no)
+
+    @staticmethod
+    def _replaced(items: list, old: object, new: object) -> list:
+        """Listenin, old nesnesinin yerine new konmuş yeni bir kopyasını döner (asıl liste değişmez)."""
+        return [new if item is old else item for item in items]
 
     def _parse_room_fields(self, tip, kapasite, gecelik_fiyat) -> tuple[str, int, float]:
         """Oda tipi, kapasite ve gecelik fiyatı doğrulayıp dönüştürür."""
@@ -403,6 +409,12 @@ class Hotel:
         if check_past:
             validate_not_past(giris)
         return giris, cikis
+
+    @staticmethod
+    def _check_changed_not_past(yeni: date, eski: date, field_name: str) -> None:
+        """Tarih değiştirildiyse yeni tarihin geçmişte olmadığını kontrol eder (bugün kabul edilir)."""
+        if yeni != eski:
+            validate_not_past(yeni, field_name)
 
     def _night_of(self, tarih) -> tuple[date, date]:
         """Tarihi o gecenin aralığına (tarih, ertesi gün) çevirir."""
@@ -475,10 +487,14 @@ class Hotel:
             or str(rez.oda_no) == query
         )
 
-    def _save_rooms(self) -> None:
-        """Odaları rooms.json dosyasına kaydeder."""
-        save_rooms(self.rooms, self.rooms_file)
+    # Önce dosyaya yazılır, yazma başarılıysa bellek güncellenir. Yazma başarısız olursa
+    # StorageError fırlar ve self.rooms / self.reservations eski hâlinde kalır (bellek ile dosya tutarlı olur).
+    def _save_rooms(self, rooms: list[Room]) -> None:
+        """Yeni oda listesini rooms.json'a yazar; yazma başarılıysa bellekteki listeyi onunla değiştirir."""
+        save_rooms(rooms, self.rooms_file)
+        self.rooms = rooms
 
-    def _save_reservations(self) -> None:
-        """Rezervasyonları reservations.json dosyasına kaydeder."""
-        save_reservations(self.reservations, self.reservations_file)
+    def _save_reservations(self, reservations: list[Reservation]) -> None:
+        """Yeni rezervasyon listesini reservations.json'a yazar; yazma başarılıysa bellekteki listeyi onunla değiştirir."""
+        save_reservations(reservations, self.reservations_file)
+        self.reservations = reservations

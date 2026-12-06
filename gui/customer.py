@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 
 from gui.widgets import (
     DATE_HINT, ROOM_COLUMNS, add_form_row, create_details_frame, create_table,
-    fill_room_table, format_price, set_entry, show_details,
+    fill_room_table, format_price, selected_row_id, set_entry, show_details,
 )
 
 
@@ -130,13 +130,12 @@ class CustomerPage(ttk.Frame):
 
     def _select_room(self, event=None) -> None:
         """Seçili odayı ve son aramanın bilgilerini rezervasyon formuna aktarıp o sekmeye geçer."""
-        selection = self.result_table.selection()
-        if not selection:
-            messagebox.showwarning("Uyarı", "Lütfen tablodan bir oda seçin.", parent=self)
+        room_no = selected_row_id(self.result_table, self, "Lütfen tablodan bir oda seçin.")
+        if room_no is None:
             return
         giris, cikis, kisi_sayisi = self.last_search
         self._clear_booking_form()  # Önceki müşterinin bilgileri yeni seçime karışmasın.
-        set_entry(self.booking["oda_no"], selection[0])
+        set_entry(self.booking["oda_no"], room_no)
         set_entry(self.booking["giris"], giris)
         set_entry(self.booking["cikis"], cikis)
         set_entry(self.booking["kisi_sayisi"], kisi_sayisi)

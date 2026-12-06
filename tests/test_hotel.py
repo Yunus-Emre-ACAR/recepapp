@@ -130,6 +130,58 @@ class CapacityTests(HotelTestCase):
         self.assertEqual(self.hotel.get_reservation(rez.id).kisi_sayisi, 2)
 
 
+
+class UpdatePastDateTests(HotelTestCase):
+    """Güncellemede yalnızca değiştirilen tarih geçmiş olamaz (bugün kabul edilir)."""
+
+    def setUp(self) -> None:
+        """102 numaralı odada (gecelik 1500) devam eden bir konaklamayı dosyaya kaydeder."""
+        super().setUp()
+        self.rez = self._add_raw_reservation(102, -3, 3)
+        self.hotel._save_reservations(self.hotel.reservations)
+
+    def _update_dates(self, gun_giris, gun_cikis, telefon=PHONE, rez=None) -> Reservation:
+        """Rezervasyonun yalnızca tarihlerini (ve istenirse telefonunu) günceller."""
+        rez = rez or self.rez
+        return self.hotel.update_reservation(
+            rez.id, "Ali", "Yılmaz", telefon, rez.oda_no, day(gun_giris), day(gun_cikis), 1
+        )
+
+    def test_checkout_moved_to_past_rejected(self) -> None:
+        """Devam eden konaklamada çıkışı düne çekmek reddedilir; kayıt ve dosya değişmez."""
+        dosya_once = self.hotel.reservations_file.read_bytes()
+        with self.assertRaises(ValidationError) as ctx:
+            self._update_dates(-3, -1)
+        self.assertEqual(str(ctx.exception), "Çıkış tarihi geçmiş bir tarih olamaz.")
+        self.assertEqual(self.hotel.get_reservation(self.rez.id), self.rez)
+        self.assertEqual(self.hotel.reservations_file.read_bytes(), dosya_once)
+
+    def test_checkout_moved_to_today_accepted(self) -> None:
+        """Çıkışı bugüne çekmek kabul edilir; ücret yeni gece sayısıyla (3 x 1500) hesaplanır."""
+        guncel = self._update_dates(-3, 0)
+        self.assertEqual(guncel.cikis, day(0))
+        self.assertEqual(guncel.toplam_ucret, 4500)
+
+    def test_checkout_extended_accepted(self) -> None:
+        """Çakışma yoksa çıkışı ileri uzatmak kabul edilir."""
+        guncel = self._update_dates(-3, 6)
+        self.assertEqual(guncel.cikis, day(6))
+        self.assertEqual(guncel.toplam_ucret, 9 * 1500)
+
+    def test_finished_stay_phone_change_accepted(self) -> None:
+        """Tamamlanmış rezervasyonda tarihler aynı kalırsa yalnızca telefon değiştirilebilir."""
+        bitmis = self._add_raw_reservation(101, -5, -2)
+        guncel = self._update_dates(-5, -2, telefon="05339998877", rez=bitmis)
+        self.assertEqual(guncel.telefon, "05339998877")
+        self.assertEqual((guncel.giris, guncel.cikis), (day(-5), day(-2)))
+
+    def test_checkin_moved_to_past_still_rejected(self) -> None:
+        """Giriş tarihini geçmişe çekmek hâlâ reddedilir."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._update_dates(-4, 3)
+        self.assertEqual(str(ctx.exception), "Giriş tarihi geçmiş bir tarih olamaz.")
+        self.assertEqual(self.hotel.get_reservation(self.rez.id), self.rez)
+
 class RoomTests(HotelTestCase):
     """Oda ekleme ve silme kuralları."""
 
@@ -349,6 +401,52 @@ class ValidationTests(HotelTestCase):
             with self.assertRaises(ValidationError):
                 self._make_reservation(201, 10, 15, kisi=kisi)
 
+    def test_empty_numeric_fields_say_cannot_be_empty(self) -> None:
+        """Boş veya boşluk metin 'boş bırakılamaz' mesajı verir; diğer hatalı değerler eski mesajı korur."""
+        for bos in ("", "   "):
+            with self.assertRaises(ValidationError) as ctx:
+                validators.parse_positive_int(bos, "Kişi sayısı")
+            self.assertEqual(str(ctx.exception), "Kişi sayısı boş bırakılamaz.")
+            with self.assertRaises(ValidationError) as ctx:
+                validators.parse_positive_float(bos, "Gecelik fiyat")
+            self.assertEqual(str(ctx.exception), "Gecelik fiyat boş bırakılamaz.")
+        with self.assertRaises(ValidationError) as ctx:
+            validators.parse_positive_int("abc", "Kişi sayısı")
+        self.assertEqual(str(ctx.exception), "Kişi sayısı pozitif bir tam sayı olmalıdır.")
+        with self.assertRaises(ValidationError) as ctx:
+            validators.parse_positive_float("-1", "Gecelik fiyat")
+        self.assertEqual(str(ctx.exception), "Gecelik fiyat pozitif bir sayı olmalıdır.")
+        self.assertEqual(validators.parse_positive_int(" 3 ", "Kişi sayısı"), 3)
+        self.assertEqual(validators.parse_positive_float("1,5", "Gecelik fiyat"), 1.5)
+
+    def test_empty_fields_through_hotel(self) -> None:
+        """Hotel metotları boş alanlarda doğru 'boş bırakılamaz' mesajını verir."""
+        cagrilar = (
+            (lambda: self.hotel.find_available_rooms(day(1), day(2), ""), "Kişi sayısı boş bırakılamaz."),
+            (lambda: self.hotel.reservation_details(""), "Rezervasyon numarası boş bırakılamaz."),
+            (lambda: self.hotel.add_room("", "tek", "1", "100"), "Oda numarası boş bırakılamaz."),
+            (lambda: self.hotel.add_room("9", "tek", "", "100"), "Kapasite boş bırakılamaz."),
+            (lambda: self.hotel.add_room("9", "tek", "1", ""), "Gecelik fiyat boş bırakılamaz."),
+        )
+        for cagri, mesaj in cagrilar:
+            with self.subTest(mesaj=mesaj):
+                with self.assertRaises(ValidationError) as ctx:
+                    cagri()
+                self.assertEqual(str(ctx.exception), mesaj)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+        self.assertEqual(len(self.hotel.rooms_for_guests("")), 3)
+
+    def test_non_positive_capacity_and_price_rejected(self) -> None:
+        """Sıfır/negatif kapasite ve fiyat add_room ve update_room'da reddedilir; odalar değişmez."""
+        onceki = [room.to_dict() for room in self.hotel.rooms]
+        for kapasite, fiyat in ((0, 100), (-1, 100), (1, 0), (1, -5)):
+            with self.subTest(kapasite=kapasite, fiyat=fiyat):
+                with self.assertRaises(ValidationError):
+                    self.hotel.add_room(9, "tek", kapasite, fiyat)
+                with self.assertRaises(ValidationError):
+                    self.hotel.update_room(101, "tek", kapasite, fiyat)
+        self.assertEqual([room.to_dict() for room in self.hotel.rooms], onceki)
+
     def test_invalid_phone(self) -> None:
         """Hatalı telefon numaraları reddedilir."""
         gecersizler = (
@@ -414,6 +512,31 @@ class StorageTests(HotelTestCase):
         yeni = Hotel(data_dir=TMP_DIR)
         self.assertEqual((yeni.rooms, yeni.reservations), ([], []))
         self.assertEqual(len(yeni.load_errors), 2)
+
+    def test_corrupt_room_record_is_skipped(self) -> None:
+        """rooms.json'da sağlam kayıt yüklenir, bozuk kayıtlar atlanır ve sayısı mesajda yazar."""
+        (TMP_DIR / "rooms.json").write_text(
+            json.dumps([{"no": 1, "tip": "tek", "kapasite": 1, "gecelik_fiyat": 100}, {"no": "x"}, 5]),
+            encoding="utf-8",
+        )
+        odalar, mesaj = storage.load_rooms(TMP_DIR / "rooms.json")
+        self.assertEqual([oda.no for oda in odalar], [1])
+        self.assertEqual(
+            mesaj, "rooms.json dosyasındaki 2 kayıt bozuk olduğu için atlandı (eksik veya hatalı alan)."
+        )
+        self.assertEqual(Hotel(data_dir=TMP_DIR).total_rooms(), 1)
+
+    def test_corrupt_reservation_record_is_skipped(self) -> None:
+        """reservations.json'da sağlam kayıt yüklenir, bozuk kayıt atlanır."""
+        self._make_reservation(101, 10, 12)
+        dosya = TMP_DIR / "reservations.json"
+        veri = json.loads(dosya.read_text(encoding="utf-8"))
+        dosya.write_text(json.dumps(veri + [{"id": 9}]), encoding="utf-8")
+        rezler, mesaj = storage.load_reservations(dosya)
+        self.assertEqual(len(rezler), 1)
+        self.assertEqual(
+            mesaj, "reservations.json dosyasındaki 1 kayıt bozuk olduğu için atlandı (eksik veya hatalı alan)."
+        )
 
     def test_reservations_persist_across_hotels(self) -> None:
         """Aynı klasörle açılan yeni Hotel kayıtlı rezervasyon ve odaları yükler."""
