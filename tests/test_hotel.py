@@ -12,8 +12,8 @@ from pathlib import Path
 
 import storage
 import validators
-from hotel import Hotel
-from models import STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room, date_to_str
+from hotel import DISCOUNT_MIN_NIGHTS, DISCOUNT_RATE, Hotel
+from models import ALL_ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room, date_to_str
 from validators import ValidationError
 
 TMP_DIR = Path(__file__).parent / "_tmp_data"
@@ -163,10 +163,11 @@ class UpdatePastDateTests(HotelTestCase):
         self.assertEqual(guncel.toplam_ucret, 4500)
 
     def test_checkout_extended_accepted(self) -> None:
-        """Çakışma yoksa çıkışı ileri uzatmak kabul edilir."""
+        """Çakışma yoksa çıkışı ileri uzatmak kabul edilir; 9 gece olduğu için %10 indirim uygulanır."""
         guncel = self._update_dates(-3, 6)
         self.assertEqual(guncel.cikis, day(6))
-        self.assertEqual(guncel.toplam_ucret, 9 * 1500)
+        self.assertEqual(guncel.indirim, 1350)
+        self.assertEqual(guncel.toplam_ucret, 9 * 1500 - 1350)
 
     def test_finished_stay_phone_change_accepted(self) -> None:
         """Tamamlanmış rezervasyonda tarihler aynı kalırsa yalnızca telefon değiştirilebilir."""
@@ -778,6 +779,204 @@ class RoomTypeStatsTests(HotelTestCase):
         gelir = self.hotel.revenue_by_room_type()
         self.assertNotIn("-", gelir)
         self.assertEqual(sum(gelir.values()), self.hotel.total_revenue())
+
+
+class DiscountTests(HotelTestCase):
+    """7 ve üzeri gecelik konaklamada %10 indirim."""
+
+    def test_constants(self) -> None:
+        """İndirim kuralı sabitlerden okunur: en az 7 gece, %10."""
+        self.assertEqual((DISCOUNT_MIN_NIGHTS, DISCOUNT_RATE), (7, 0.10))
+
+    def test_calculate_discount(self) -> None:
+        """6 gecede indirim yok, 7 ve üzerinde ara toplamın %10'u."""
+        self.assertEqual(self.hotel.calculate_discount(6000, 6), 0.0)
+        self.assertEqual(self.hotel.calculate_discount(7000, 7), 700)
+        self.assertEqual(self.hotel.calculate_discount(10000, 10), 1000)
+
+    def test_six_nights_no_discount(self) -> None:
+        """6 gece: indirim 0, toplam = gecelik x gece."""
+        fiyat = self.hotel.price_breakdown(101, day(10), day(16))
+        self.assertEqual(
+            fiyat,
+            {"gece": 6, "gecelik_fiyat": 1000, "ara_toplam": 6000, "indirim": 0.0, "toplam_ucret": 6000},
+        )
+        self.assertEqual(self.hotel.calculate_price(101, day(10), day(16)), 6000)
+
+    def test_exactly_seven_nights_discount(self) -> None:
+        """Tam 7 gece (sınır): ara toplam 7000, indirim 700, toplam 6300."""
+        fiyat = self.hotel.price_breakdown("101", date_to_str(day(10)), date_to_str(day(17)))
+        self.assertEqual(
+            fiyat,
+            {"gece": 7, "gecelik_fiyat": 1000, "ara_toplam": 7000, "indirim": 700, "toplam_ucret": 6300},
+        )
+        self.assertEqual(self.hotel.calculate_price(101, day(10), day(17)), 6300)
+
+    def test_price_breakdown_invalid_input_raises(self) -> None:
+        """Olmayan oda veya hatalı tarih aralığı ValidationError verir."""
+        with self.assertRaises(ValidationError):
+            self.hotel.price_breakdown(999, day(10), day(17))
+        with self.assertRaises(ValidationError):
+            self.hotel.price_breakdown(101, day(17), day(10))
+
+    def test_reservation_stores_discount_and_persists(self) -> None:
+        """10 gecelik rezervasyonda indirim ve indirimli toplam kaydedilir, dosyadan yeniden yüklenince korunur."""
+        rez = self._make_reservation(102, 10, 20, kisi=2)  # 10 x 1500 = 15000
+        self.assertEqual(rez.indirim, 1500)
+        self.assertEqual(rez.toplam_ucret, 13500)
+        veri = json.loads(self.hotel.reservations_file.read_text(encoding="utf-8"))
+        self.assertEqual((veri[0]["indirim"], veri[0]["toplam_ucret"]), (1500, 13500))
+        yuklenen = Hotel(data_dir=TMP_DIR).get_reservation(rez.id)
+        self.assertEqual(yuklenen, rez)
+        self.assertEqual((yuklenen.indirim, yuklenen.toplam_ucret), (1500, 13500))
+
+    def test_short_reservation_has_zero_discount(self) -> None:
+        """7 geceden kısa rezervasyonda indirim 0 olarak kaydedilir."""
+        rez = self._make_reservation(101, 10, 12)
+        self.assertEqual((rez.indirim, rez.toplam_ucret), (0.0, 2000))
+
+    def test_preview_and_details_show_discount(self) -> None:
+        """Önizleme ve detayda ara toplam, indirim ve indirimsiz gecelik fiyat doğru gösterilir."""
+        ozet = self.hotel.preview_reservation("Ali", "Yılmaz", PHONE, 201, day(10), day(17), 3)
+        beklenen = {"gece": 7, "gecelik_fiyat": 2500, "ara_toplam": 17500, "indirim": 1750, "toplam_ucret": 15750}
+        self.assertEqual({anahtar: ozet[anahtar] for anahtar in beklenen}, beklenen)
+        rez = self._make_reservation(201, 10, 17, kisi=3)
+        detay = self.hotel.reservation_details(rez.id)
+        self.assertEqual({anahtar: detay[anahtar] for anahtar in beklenen}, beklenen)
+
+    def test_details_keep_booked_price_after_room_price_change(self) -> None:
+        """Oda fiyatı sonradan değişse de indirimli rezervasyonun detayı rezervasyon anındaki tutarları gösterir."""
+        rez = self._make_reservation(101, 10, 17)
+        self.hotel.update_room(101, "tek", 1, 5000)
+        detay = self.hotel.reservation_details(rez.id)
+        self.assertEqual((detay["gecelik_fiyat"], detay["ara_toplam"], detay["indirim"]), (1000, 7000, 700))
+        self.assertEqual(detay["toplam_ucret"], 6300)
+
+    def test_details_without_discount(self) -> None:
+        """İndirimsiz rezervasyonda ara toplam toplam ücrete eşittir, indirim 0'dır."""
+        rez = self._make_reservation(102, 10, 13, kisi=2)
+        detay = self.hotel.reservation_details(rez.id)
+        self.assertEqual((detay["ara_toplam"], detay["indirim"], detay["toplam_ucret"]), (4500, 0.0, 4500))
+
+    def test_update_recalculates_discount(self) -> None:
+        """Güncellemede gece sayısı 7'nin üstüne çıkınca indirim eklenir, altına inince kalkar."""
+        rez = self._make_reservation(101, 10, 15)  # 5 gece, indirimsiz
+        uzun = self.hotel.update_reservation(rez.id, "Ali", "Yılmaz", PHONE, 101, day(10), day(18), 1)
+        self.assertEqual((uzun.indirim, uzun.toplam_ucret), (800, 7200))
+        kisa = self.hotel.update_reservation(rez.id, "Ali", "Yılmaz", PHONE, 101, day(10), day(16), 1)
+        self.assertEqual((kisa.indirim, kisa.toplam_ucret), (0.0, 6000))
+        self.assertEqual(Hotel(data_dir=TMP_DIR).get_reservation(rez.id), kisa)
+
+    def test_cancel_keeps_discount(self) -> None:
+        """İptal edilen rezervasyonun indirim bilgisi korunur."""
+        rez = self._make_reservation(101, 10, 17)
+        iptal = self.hotel.cancel_reservation(rez.id)
+        self.assertEqual((iptal.indirim, iptal.toplam_ucret), (700, 6300))
+
+    def test_old_record_without_discount_loads(self) -> None:
+        """İndirim alanı olmayan eski kayıt yüklenir; indirim 0 sayılır ve detay eskisi gibi hesaplanır."""
+        eski = {
+            "id": 1, "ad": "Ali", "soyad": "Yılmaz", "telefon": PHONE, "oda_no": 101,
+            "giris": date_to_str(day(10)), "cikis": date_to_str(day(18)),
+            "kisi_sayisi": 1, "toplam_ucret": 8000, "durum": STATUS_ACTIVE,
+        }
+        self.hotel.reservations_file.write_text(json.dumps([eski]), encoding="utf-8")
+        otel = Hotel(data_dir=TMP_DIR)
+        self.assertEqual(otel.load_errors, [])
+        rez = otel.get_reservation(1)
+        self.assertEqual((rez.indirim, rez.toplam_ucret), (0.0, 8000))
+        detay = otel.reservation_details(1)
+        self.assertEqual((detay["gecelik_fiyat"], detay["ara_toplam"], detay["indirim"]), (1000, 8000, 0.0))
+
+    def test_total_revenue_uses_discounted_total(self) -> None:
+        """Gelir istatistikleri indirimli toplamı kullanır; iptal edilen dahil edilmez."""
+        self._make_reservation(101, 10, 17)  # 7000 - 700 = 6300
+        self._make_reservation(102, 10, 12, kisi=2)  # 3000, indirimsiz
+        iptal = self._make_reservation(201, 10, 20, kisi=3)
+        self.hotel.cancel_reservation(iptal.id)
+        self.assertEqual(self.hotel.total_revenue(), 9300)
+        self.assertEqual(self.hotel.revenue_by_room_type()["tek"], 6300)
+
+
+class FilterRoomsTests(HotelTestCase):
+    """Uygun oda aramada oda tipi ve fiyat aralığı filtresi (101 tek 1000, 102 çift 1500, 201 aile 2500)."""
+
+    def _numbers(self, **filtre) -> list[int]:
+        """Tüm odalara filtreyi uygulayıp kalan oda numaralarını döner."""
+        return [room.no for room in self.hotel.filter_rooms(self.hotel.get_rooms(), **filtre)]
+
+    def test_no_filter_returns_all(self) -> None:
+        """None, boş metin ve "Tümü" filtre uygulanmadığı anlamına gelir."""
+        for tip in (None, "", "   ", ALL_ROOM_TYPES):
+            with self.subTest(tip=tip):
+                self.assertEqual(self._numbers(tip=tip, min_fiyat="", max_fiyat=" "), [101, 102, 201])
+
+    def test_type_filter(self) -> None:
+        """Yalnızca seçilen tipteki odalar kalır; büyük harf/boşluk kabul edilir."""
+        self.assertEqual(self._numbers(tip="çift"), [102])
+        self.assertEqual(self._numbers(tip=" AİLE "), [201])
+        self.assertEqual(self._numbers(tip="suit"), [])
+
+    def test_price_limits_are_inclusive(self) -> None:
+        """Minimum ve maksimum sınırlar dahildir; metin ve virgüllü ondalık kabul edilir."""
+        self.assertEqual(self._numbers(min_fiyat=1500), [102, 201])
+        self.assertEqual(self._numbers(max_fiyat="1500"), [101, 102])
+        self.assertEqual(self._numbers(min_fiyat="1500", max_fiyat="1500"), [102])
+        self.assertEqual(self._numbers(min_fiyat="999,5", max_fiyat="1499,99"), [101])
+
+    def test_type_and_price_together(self) -> None:
+        """Tip ve fiyat filtresi birlikte uygulanır."""
+        self.assertEqual(self._numbers(tip="aile", max_fiyat=2000), [])
+        self.assertEqual(self._numbers(tip="aile", min_fiyat=2000, max_fiyat=3000), [201])
+
+    def test_min_greater_than_max_raises(self) -> None:
+        """Minimum fiyat maksimumdan büyükse hata verir."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._numbers(min_fiyat="2000", max_fiyat="1000")
+        self.assertEqual(str(ctx.exception), "Minimum fiyat maksimum fiyattan büyük olamaz.")
+
+    def test_invalid_price_raises(self) -> None:
+        """Sayı olmayan veya pozitif olmayan fiyat sınırı alan adıyla hata verir."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._numbers(min_fiyat="abc")
+        self.assertEqual(str(ctx.exception), "Minimum fiyat pozitif bir sayı olmalıdır.")
+        with self.assertRaises(ValidationError) as ctx:
+            self._numbers(max_fiyat="-5")
+        self.assertEqual(str(ctx.exception), "Maksimum fiyat pozitif bir sayı olmalıdır.")
+
+    def test_invalid_type_raises(self) -> None:
+        """Geçersiz oda tipi hata verir."""
+        with self.assertRaises(ValidationError):
+            self._numbers(tip="kral dairesi")
+
+    def test_find_available_rooms_without_filters_unchanged(self) -> None:
+        """Ek parametre verilmezse arama eskisi gibi çalışır."""
+        numaralar = [room.no for room in self.hotel.find_available_rooms(day(10), day(12), 1)]
+        self.assertEqual(numaralar, [101, 102, 201])
+
+    def test_find_available_rooms_with_filters_and_dates(self) -> None:
+        """Filtre, tarih uygunluğu ve kapasiteyle birlikte uygulanır."""
+        self.hotel.add_room(202, "aile", 4, 2600)
+        self._make_reservation(201, 10, 15, kisi=3)
+
+        def ara(**filtre) -> list[int]:
+            """12-14 tarihleri ve 2 kişi için filtreli arama yapıp oda numaralarını döner."""
+            return [room.no for room in self.hotel.find_available_rooms(day(12), day(14), 2, **filtre)]
+
+        self.assertEqual(ara(tip="aile"), [202])
+        self.assertEqual(ara(min_fiyat="1500", max_fiyat="2600"), [102, 202])
+        self.assertEqual(ara(tip=ALL_ROOM_TYPES, max_fiyat="1000"), [])  # 101'in kapasitesi yetmez
+        # Rezervasyon bitince (çıkış günü müsait) 201 yeniden listelenir.
+        self.assertEqual(
+            [room.no for room in self.hotel.find_available_rooms(day(15), day(17), 2, tip="aile")], [201, 202]
+        )
+
+    def test_find_available_rooms_invalid_filter_raises(self) -> None:
+        """Arama sırasında geçersiz filtre ValidationError verir."""
+        with self.assertRaises(ValidationError):
+            self.hotel.find_available_rooms(day(10), day(12), 1, min_fiyat="abc")
+        with self.assertRaises(ValidationError):
+            self.hotel.find_available_rooms(day(10), day(12), 1, min_fiyat="3000", max_fiyat="1000")
 
 
 if __name__ == "__main__":

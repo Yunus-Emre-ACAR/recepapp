@@ -64,3 +64,14 @@ Tarihler `GG.AA.YYYY` biçiminde metin (string) olarak saklanır.
 ```bash
 python3 main.py
 ```
+
+## Örnek veri (demo)
+
+Sunum için gerçekçi örnek oda ve rezervasyon verisi üretmek için:
+
+```bash
+python3 seed_data.py          # mevcut veri varsa onay ister
+python3 seed_data.py --evet   # onay sormadan devam eder
+```
+
+Mevcut `rooms.json` ve `reservations.json` dosyaları değiştirilmeden önce `data/yedek/` altına zaman damgalı olarak yedeklenir (`admin.json`'a dokunulmaz). Rezervasyon tarihleri script'in çalıştırıldığı güne göre ayarlanır; bu yüzden sunumdan hemen önce çalıştırmak yeterlidir.

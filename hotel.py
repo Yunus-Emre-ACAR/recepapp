@@ -1,10 +1,11 @@
-"""Otel iş mantığı (Hotel sınıfı): uygun oda arama, rezervasyon oluşturma/iptal, tarih çakışması kontrolü,
-gece sayısı ve toplam ücret hesabı, oda yönetimi, doluluk ve gelir istatistikleri. GUI'den bağımsızdır."""
+"""Otel iş mantığı (Hotel sınıfı): uygun oda arama (oda tipi ve fiyat aralığı filtresiyle), rezervasyon
+oluşturma/iptal, tarih çakışması kontrolü, gece sayısı ve toplam ücret hesabı (7 ve üzeri gecede %10 indirim),
+oda yönetimi, doluluk ve gelir istatistikleri. GUI'den bağımsızdır."""
 
 from datetime import date, timedelta
 from pathlib import Path
 
-from models import ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room
+from models import ALL_ROOM_TYPES, ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room
 from storage import load_admin, load_reservations, load_rooms, save_reservations, save_rooms
 from validators import (
     ValidationError,
@@ -19,6 +20,10 @@ from validators import (
 )
 
 DEFAULT_DATA_DIR = Path(__file__).parent / "data"
+
+# Uzun konaklama indirimi: en az DISCOUNT_MIN_NIGHTS gecelik konaklamada ara toplamdan DISCOUNT_RATE oranında düşülür.
+DISCOUNT_MIN_NIGHTS = 7
+DISCOUNT_RATE = 0.10
 
 
 def _normalize(text: str) -> str:
@@ -50,9 +55,30 @@ class Hotel:
         return (cikis - giris).days
 
     def calculate_price(self, oda_no: int | str, giris: date | str, cikis: date | str) -> float:
-        """Toplam ücreti hesaplar: gecelik fiyat x gece sayısı."""
+        """Ödenecek toplam ücreti (varsa indirim düşülmüş olarak) döner."""
+        return self.price_breakdown(oda_no, giris, cikis)["toplam_ucret"]
+
+    @staticmethod
+    def calculate_discount(ara_toplam: float, gece: int) -> float:
+        """Gece sayısı DISCOUNT_MIN_NIGHTS veya fazlaysa ara toplamın %10'unu, değilse 0 döner."""
+        if gece >= DISCOUNT_MIN_NIGHTS:
+            # Para tutarı olduğu için kuruşa yuvarlanır (ör. 864.1500000000001 yerine 864.15).
+            return round(ara_toplam * DISCOUNT_RATE, 2)
+        return 0.0
+
+    def price_breakdown(self, oda_no: int | str, giris: date | str, cikis: date | str) -> dict:
+        """Ücret dökümünü döner: gece, gecelik fiyat, ara toplam, indirim ve indirimli toplam ücret."""
         room = self.get_room(oda_no)
-        return room.gecelik_fiyat * self.calculate_nights(giris, cikis)
+        gece = self.calculate_nights(giris, cikis)
+        ara_toplam = room.gecelik_fiyat * gece
+        indirim = self.calculate_discount(ara_toplam, gece)
+        return {
+            "gece": gece,
+            "gecelik_fiyat": room.gecelik_fiyat,
+            "ara_toplam": ara_toplam,
+            "indirim": indirim,
+            "toplam_ucret": ara_toplam - indirim,
+        }
 
     @staticmethod
     def dates_overlap(giris1: date, cikis1: date, giris2: date, cikis2: date) -> bool:
@@ -138,11 +164,40 @@ class Hotel:
                 return False
         return True
 
-    def find_available_rooms(self, giris: date | str, cikis: date | str, kisi_sayisi: int | str) -> list[Room]:
-        """Kapasitesi yeten ve tarihlerde boş olan odaları oda numarası sırasıyla döner."""
+    def find_available_rooms(
+        self,
+        giris: date | str,
+        cikis: date | str,
+        kisi_sayisi: int | str,
+        tip: str | None = None,
+        min_fiyat: float | str | None = None,
+        max_fiyat: float | str | None = None,
+    ) -> list[Room]:
+        """Kapasitesi yeten, tarihlerde boş olan ve filtrelere uyan odaları oda numarası sırasıyla döner."""
         giris, cikis = self._parse_stay(giris, cikis, check_past=True)
         kisi_sayisi = parse_positive_int(kisi_sayisi, "Kişi sayısı")
-        return [room for room in self.rooms_for_guests(kisi_sayisi) if self.is_room_available(room.no, giris, cikis)]
+        candidates = self.filter_rooms(self.rooms_for_guests(kisi_sayisi), tip, min_fiyat, max_fiyat)
+        return [room for room in candidates if self.is_room_available(room.no, giris, cikis)]
+
+    def filter_rooms(
+        self,
+        rooms: list[Room],
+        tip: str | None = None,
+        min_fiyat: float | str | None = None,
+        max_fiyat: float | str | None = None,
+    ) -> list[Room]:
+        """Odaları tipe ve gecelik fiyat aralığına göre süzer (sınırlar dahil); boş bırakılan filtre uygulanmaz."""
+        tip = self._parse_type_filter(tip)
+        min_fiyat = self._parse_price_limit(min_fiyat, "Minimum fiyat")
+        max_fiyat = self._parse_price_limit(max_fiyat, "Maksimum fiyat")
+        if min_fiyat is not None and max_fiyat is not None and min_fiyat > max_fiyat:
+            raise ValidationError("Minimum fiyat maksimum fiyattan büyük olamaz.")
+        return [
+            room for room in rooms
+            if (tip is None or room.tip == tip)
+            and (min_fiyat is None or room.gecelik_fiyat >= min_fiyat)
+            and (max_fiyat is None or room.gecelik_fiyat <= max_fiyat)
+        ]
 
     # ------------------------------------------------------------------
     # Rezervasyonlar
@@ -222,6 +277,8 @@ class Hotel:
         self._check_changed_not_past(cikis, rez.cikis, "Çıkış tarihi")
         # Rezervasyon kendi eski tarihleriyle çakışmasın diye kendi id'si hariç tutulur.
         kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi, haric_rez_id=rez.id)
+        # Gece sayısı değiştiyse indirim de yeniden hesaplanır (7 gecenin altına inerse indirim kalkar).
+        fiyat = self.price_breakdown(room.no, giris, cikis)
         updated = Reservation(
             id=rez.id,
             ad=ad,
@@ -231,8 +288,9 @@ class Hotel:
             giris=giris,
             cikis=cikis,
             kisi_sayisi=kisi_sayisi,
-            toplam_ucret=self.calculate_price(room.no, giris, cikis),
+            toplam_ucret=fiyat["toplam_ucret"],
             durum=rez.durum,
+            indirim=fiyat["indirim"],
         )
         self._save_reservations(self._replaced(self.reservations, rez, updated))
         return updated
@@ -374,6 +432,21 @@ class Hotel:
         """Listenin, old nesnesinin yerine new konmuş yeni bir kopyasını döner (asıl liste değişmez)."""
         return [new if item is old else item for item in items]
 
+    @staticmethod
+    def _parse_type_filter(tip) -> str | None:
+        """Oda tipi filtresini doğrular; boş veya "Tümü" ise None (filtre yok) döner."""
+        text = "" if tip is None else str(tip).strip()
+        if not text or _normalize(text) == _normalize(ALL_ROOM_TYPES):
+            return None
+        return validate_room_type(text)
+
+    @staticmethod
+    def _parse_price_limit(value, field_name: str) -> float | None:
+        """Fiyat sınırını sayıya çevirir; boş bırakılmışsa None (sınır yok) döner."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return parse_positive_float(value, field_name)
+
     def _parse_room_fields(self, tip, kapasite, gecelik_fiyat) -> tuple[str, int, float]:
         """Oda tipi, kapasite ve gecelik fiyatı doğrulayıp dönüştürür."""
         tip = validate_room_type(tip)
@@ -444,6 +517,7 @@ class Hotel:
         room = self.get_room(oda_no)
         giris, cikis = self._parse_stay(giris, cikis, check_past=True)
         kisi_sayisi = self._validate_booking(room, giris, cikis, kisi_sayisi)
+        fiyat = self.price_breakdown(room.no, giris, cikis)
         return Reservation(
             id=self._next_reservation_id(),
             ad=ad,
@@ -453,18 +527,22 @@ class Hotel:
             giris=giris,
             cikis=cikis,
             kisi_sayisi=kisi_sayisi,
-            toplam_ucret=self.calculate_price(room.no, giris, cikis),
+            toplam_ucret=fiyat["toplam_ucret"],
+            indirim=fiyat["indirim"],
         )
 
     def _reservation_summary(self, rez: Reservation) -> dict:
-        """Rezervasyonu GUI için sözlüğe çevirir; gece, gecelik fiyat ve oda tipini ekler."""
+        """Rezervasyonu GUI için sözlüğe çevirir; gece, gecelik fiyat, ara toplam, indirim ve oda tipini ekler."""
         summary = rez.to_dict()
         # Ekranda gösterilecek durum tarihten türetilir (JSON'daki durum alanı değişmez).
         summary["durum"] = self.reservation_status(rez)
         gece = self.calculate_nights(rez.giris, rez.cikis)
         summary["gece"] = gece
-        # Oda fiyatı sonradan değişebilir; rezervasyon anındaki fiyat toplamdan türetilir ki toplamla tutarlı kalsın.
-        summary["gecelik_fiyat"] = rez.toplam_ucret / gece
+        # Oda fiyatı sonradan değişebilir; rezervasyon anındaki fiyat kayıtlı tutarlardan türetilir ki toplamla
+        # tutarlı kalsın. toplam_ucret indirimli olduğundan indirim geri eklenerek indirimsiz ara toplam bulunur.
+        ara_toplam = rez.toplam_ucret + rez.indirim
+        summary["ara_toplam"] = ara_toplam
+        summary["gecelik_fiyat"] = ara_toplam / gece
         summary["oda_tipi"] = self._room_type_of(rez)
         return summary
 
