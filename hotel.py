@@ -4,8 +4,8 @@ gece sayısı ve toplam ücret hesabı, oda yönetimi, doluluk ve gelir istatist
 from datetime import date, timedelta
 from pathlib import Path
 
-from models import STATUS_ACTIVE, STATUS_CANCELLED, Reservation, Room
-from storage import load_reservations, load_rooms, save_reservations, save_rooms
+from models import ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room
+from storage import load_admin, load_reservations, load_rooms, save_reservations, save_rooms
 from validators import (
     ValidationError,
     parse_date,
@@ -33,6 +33,8 @@ class Hotel:
         """Oda ve rezervasyon verilerini JSON dosyalarından yükler."""
         self.rooms_file = data_dir / "rooms.json"
         self.reservations_file = data_dir / "reservations.json"
+        # Yönetici dosyası burada okunmaz; check_admin her çağrıda okur.
+        self.admin_file = data_dir / "admin.json"
         self.rooms, rooms_error = load_rooms(self.rooms_file)
         self.reservations, reservations_error = load_reservations(self.reservations_file)
         self._sort_rooms()
@@ -110,8 +112,8 @@ class Hotel:
         self._save_rooms()
         return room
 
-    def delete_room(self, no: int | str) -> None:
-        """Devam eden veya gelecekteki rezervasyonu olmayan odayı siler ve dosyayı günceller.
+    def delete_room(self, no: int | str) -> Room:
+        """Devam eden veya gelecekteki rezervasyonu olmayan odayı siler, dosyayı günceller ve silinen odayı döner.
 
         Çıkışı bugün ya da geçmişte olan (bitmiş) rezervasyonlar silmeyi engellemez.
         """
@@ -122,6 +124,7 @@ class Hotel:
             )
         self.rooms.remove(room)
         self._save_rooms()
+        return room
 
     # ------------------------------------------------------------------
     # Uygunluk
@@ -275,10 +278,19 @@ class Hotel:
         return occupied_count / self.total_rooms() * 100
 
     def count_reservations(self, durum: str | None = None) -> int:
-        """Toplam ya da verilen durumdaki ("aktif"/"iptal") rezervasyon sayısını döner."""
+        """Toplam ya da verilen durumdaki rezervasyon sayısını döner.
+
+        "aktif" = devam eden + gelecek, "tamamlandi" = çıkışı bugün/geçmişte olan, "iptal" = iptal edilen.
+        """
         if durum is None:
             return len(self.reservations)
-        return len([rez for rez in self.reservations if rez.durum == durum])
+        return len([rez for rez in self.reservations if self.reservation_status(rez) == durum])
+
+    def reservation_status(self, rez: Reservation) -> str:
+        """Rezervasyonun ekranda gösterilecek durumunu tarihten türetir: iptal, aktif veya tamamlandi."""
+        if rez.durum == STATUS_CANCELLED:
+            return STATUS_CANCELLED
+        return STATUS_ACTIVE if self._is_unfinished(rez) else STATUS_COMPLETED
 
     def total_revenue(self) -> float:
         """İptal edilmemiş rezervasyonların toplam gelirini döner."""
@@ -300,10 +312,47 @@ class Hotel:
             "doluluk_orani": self.occupancy_rate(tarih),
             "toplam_rezervasyon": self.count_reservations(),
             "aktif_rezervasyon": self.count_reservations(STATUS_ACTIVE),
+            "tamamlanan_rezervasyon": self.count_reservations(STATUS_COMPLETED),
             "iptal_rezervasyon": self.count_reservations(STATUS_CANCELLED),
             "toplam_gelir": self.total_revenue(),
             "musteri_sayisi": self.customer_count(tarih),
         }
+
+    def most_popular_room_type(self) -> str | None:
+        """İptal edilmemiş rezervasyonlarda en çok tercih edilen oda tipini döner; yoksa None (eşitlikte ROOM_TYPES sırası)."""
+        counts = {}
+        for rez in self._active_reservations():
+            tip = self._room_type_of(rez)
+            if tip != "-":
+                counts[tip] = counts.get(tip, 0) + 1
+        if not counts:
+            return None
+        # ROOM_TYPES sırasında ilk en yüksek sayıya sahip tip seçilir.
+        return max((tip for tip in ROOM_TYPES if tip in counts), key=lambda tip: counts[tip])
+
+    def revenue_by_room_type(self) -> dict[str, float]:
+        """İptal edilmemiş rezervasyonların gelirini oda tipine göre döner; odası silinenler "-" altında toplanır."""
+        revenue = {tip: 0.0 for tip in ROOM_TYPES}
+        for rez in self._active_reservations():
+            tip = self._room_type_of(rez)
+            revenue[tip] = revenue.get(tip, 0.0) + rez.toplam_ucret
+        return revenue
+
+    # ------------------------------------------------------------------
+    # Yönetici girişi
+    # ------------------------------------------------------------------
+    def check_admin(self, kullanici_adi: str, sifre: str) -> bool:
+        """Yönetici giriş bilgisini kontrol eder; doğruysa True, değilse ValidationError fırlatır."""
+        kullanici_adi = "" if kullanici_adi is None else str(kullanici_adi).strip()
+        sifre = "" if sifre is None else str(sifre)
+        if not kullanici_adi or not sifre:
+            raise ValidationError("Kullanıcı adı ve şifre boş bırakılamaz.")
+        admin, hata = load_admin(self.admin_file)
+        if admin is None:
+            raise ValidationError(f"Yönetici bilgileri okunamadı: {hata}")
+        if kullanici_adi != admin["kullanici_adi"] or sifre != admin["sifre"]:
+            raise ValidationError("Kullanıcı adı veya şifre hatalı.")
+        return True
 
     # ------------------------------------------------------------------
     # Özel yardımcılar
@@ -327,16 +376,24 @@ class Hotel:
         return tip, kapasite, gecelik_fiyat
 
     def _active_reservations(self) -> list[Reservation]:
-        """İptal edilmemiş (aktif) rezervasyonları döner."""
+        """İptal edilmemiş rezervasyonları döner (geçmiş dahil; gelir ve doluluk hesabı için)."""
         return [rez for rez in self.reservations if rez.durum != STATUS_CANCELLED]
 
     def _room_reservations(self, oda_no: int) -> list[Reservation]:
         """Bir odanın iptal edilmemiş rezervasyonlarını döner."""
         return [rez for rez in self._active_reservations() if rez.oda_no == oda_no]
 
+    def _is_unfinished(self, rez: Reservation) -> bool:
+        """Devam eden veya gelecekteki mi: iptal edilmemiş ve çıkışı bugünden sonra (çıkış günü bitmiş sayılır)."""
+        return rez.durum != STATUS_CANCELLED and rez.cikis > date.today()
+
+    def _unfinished_reservations(self) -> list[Reservation]:
+        """Devam eden veya gelecekteki (aktif) tüm rezervasyonları döner."""
+        return [rez for rez in self.reservations if self._is_unfinished(rez)]
+
     def _unfinished_room_reservations(self, oda_no: int) -> list[Reservation]:
-        """Bir odanın iptal edilmemiş ve çıkışı bugünden sonra olan (devam eden/gelecek) rezervasyonlarını döner."""
-        return [rez for rez in self._room_reservations(oda_no) if rez.cikis > date.today()]
+        """Bir odanın devam eden veya gelecekteki rezervasyonlarını döner."""
+        return [rez for rez in self._unfinished_reservations() if rez.oda_no == oda_no]
 
     def _parse_stay(self, giris, cikis, check_past: bool = False) -> tuple[date, date]:
         """Giriş/çıkış tarihlerini çevirir; çıkışın girişten sonra olduğunu kontrol eder."""
@@ -390,14 +447,19 @@ class Hotel:
     def _reservation_summary(self, rez: Reservation) -> dict:
         """Rezervasyonu GUI için sözlüğe çevirir; gece, gecelik fiyat ve oda tipini ekler."""
         summary = rez.to_dict()
+        # Ekranda gösterilecek durum tarihten türetilir (JSON'daki durum alanı değişmez).
+        summary["durum"] = self.reservation_status(rez)
         gece = self.calculate_nights(rez.giris, rez.cikis)
         summary["gece"] = gece
         # Oda fiyatı sonradan değişebilir; rezervasyon anındaki fiyat toplamdan türetilir ki toplamla tutarlı kalsın.
         summary["gecelik_fiyat"] = rez.toplam_ucret / gece
-        # Bitmiş rezervasyonun odası silinmiş olabilir.
-        room = self._find_room(rez.oda_no)
-        summary["oda_tipi"] = room.tip if room is not None else "-"
+        summary["oda_tipi"] = self._room_type_of(rez)
         return summary
+
+    def _room_type_of(self, rez: Reservation) -> str:
+        """Rezervasyonun odasının şu anki tipini döner; oda silinmişse "-" döner."""
+        room = self._find_room(rez.oda_no)
+        return room.tip if room is not None else "-"
 
     def _next_reservation_id(self) -> int:
         """Yeni benzersiz rezervasyon numarası üretir (iptaller dahil en büyük id + 1)."""

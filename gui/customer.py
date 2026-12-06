@@ -7,44 +7,10 @@ Hotel sınıfında yapılır. Burada yalnızca Hotel metotları çağrılır ve 
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from gui.date_picker import add_calendar_button
-from models import STATUS_ACTIVE, STATUS_CANCELLED
-
-# Oda tablolarının sütunları: (anahtar, başlık, genişlik).
-ROOM_COLUMNS = (
-    ("no", "Oda No", 90),
-    ("tip", "Tip", 120),
-    ("kapasite", "Kapasite", 90),
-    ("fiyat", "Gecelik Fiyat", 150),
+from gui.widgets import (
+    DATE_HINT, ROOM_COLUMNS, add_form_row, create_details_frame, create_table,
+    fill_room_table, format_price, set_entry, show_details,
 )
-
-# Sorgulama sekmesinde gösterilen rezervasyon bilgileri: (anahtar, başlık).
-DETAIL_FIELDS = (
-    ("id", "Rezervasyon No"),
-    ("ad_soyad", "Ad Soyad"),
-    ("telefon", "Telefon"),
-    ("oda_no", "Oda No"),
-    ("oda_tipi", "Oda Tipi"),
-    ("giris", "Giriş Tarihi"),
-    ("cikis", "Çıkış Tarihi"),
-    ("gece", "Gece Sayısı"),
-    ("kisi_sayisi", "Kişi Sayısı"),
-    ("gecelik_fiyat", "Gecelik Fiyat"),
-    ("toplam_ucret", "Toplam Ücret"),
-    ("durum", "Durum"),
-)
-
-# Rezervasyon durumunun ekranda okunaklı gösterimi.
-STATUS_TEXTS = {STATUS_ACTIVE: "Aktif", STATUS_CANCELLED: "İptal Edildi"}
-
-DATE_HINT = "GG.AA.YYYY"
-
-
-def format_price(value: float) -> str:
-    """Fiyatı Türkçe biçimde metne çevirir (ör. 1000.0 -> '1.000,00 TL')."""
-    text = f"{value:,.2f}"  # 1,000.00
-    # İngilizce ayırıcıları Türkçeye çevir: virgül <-> nokta.
-    return text.replace(",", "#").replace(".", ",").replace("#", ".") + " TL"
 
 
 class CustomerPage(ttk.Frame):
@@ -75,9 +41,9 @@ class CustomerPage(ttk.Frame):
         rooms = self.app.run_safely(self.app.hotel.get_rooms)
         if rooms is None:
             return
-        self._fill_room_table(self.rooms_table, rooms)
+        fill_room_table(self.rooms_table, rooms)
         self._refresh_room_choices()
-        self._fill_room_table(self.result_table, [])
+        fill_room_table(self.result_table, [])
 
     # ------------------------------------------------------------------
     # Sekmelerin oluşturulması
@@ -91,21 +57,21 @@ class CustomerPage(ttk.Frame):
     def _build_rooms_tab(self) -> None:
         """Oteldeki tüm odaları gösteren 'Odalar' sekmesini kurar."""
         tab = self._add_tab("Odalar")
-        self.rooms_table = self._create_room_table(tab)
+        self.rooms_table = create_table(tab, ROOM_COLUMNS)
 
     def _build_search_tab(self) -> None:
         """Tarih ve kişi sayısına göre uygun oda arama sekmesini kurar."""
         tab = self._add_tab("Uygun Oda Ara")
         form = ttk.Frame(tab)
         form.pack(anchor="w")
-        self.search_giris = self._add_form_row(form, 0, "Giriş Tarihi:", DATE_HINT, calendar=True)
-        self.search_cikis = self._add_form_row(form, 1, "Çıkış Tarihi:", DATE_HINT, calendar=True)
-        self.search_kisi = self._add_form_row(form, 2, "Kişi Sayısı:")
+        self.search_giris = add_form_row(form, 0, "Giriş Tarihi:", DATE_HINT, calendar=True)
+        self.search_cikis = add_form_row(form, 1, "Çıkış Tarihi:", DATE_HINT, calendar=True)
+        self.search_kisi = add_form_row(form, 2, "Kişi Sayısı:")
         ttk.Button(form, text="Ara", command=self._search_rooms).grid(row=3, column=1, sticky="w", padx=5, pady=5)
 
         # Seçim butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
         ttk.Button(tab, text="Bu Odayı Seç", command=self._select_room).pack(side="bottom", pady=(5, 0))
-        self.result_table = self._create_room_table(tab)
+        self.result_table = create_table(tab, ROOM_COLUMNS)
         self.result_table.bind("<Double-1>", self._select_room)
 
     def _build_booking_tab(self) -> None:
@@ -115,13 +81,13 @@ class CustomerPage(ttk.Frame):
         form.pack(anchor="w")
         # Sözlüğün sırası Hotel metotlarının parametre sırasıyla aynıdır.
         self.booking = {
-            "ad": self._add_form_row(form, 0, "Ad:"),
-            "soyad": self._add_form_row(form, 1, "Soyad:"),
-            "telefon": self._add_form_row(form, 2, "Telefon:", "05XXXXXXXXX"),
-            "oda_no": self._add_form_row(form, 3, "Oda No:", widget_class=ttk.Combobox),
-            "giris": self._add_form_row(form, 4, "Giriş Tarihi:", DATE_HINT, calendar=True),
-            "cikis": self._add_form_row(form, 5, "Çıkış Tarihi:", DATE_HINT, calendar=True),
-            "kisi_sayisi": self._add_form_row(form, 6, "Kişi Sayısı:"),
+            "ad": add_form_row(form, 0, "Ad:"),
+            "soyad": add_form_row(form, 1, "Soyad:"),
+            "telefon": add_form_row(form, 2, "Telefon:", "05XXXXXXXXX"),
+            "oda_no": add_form_row(form, 3, "Oda No:", widget_class=ttk.Combobox),
+            "giris": add_form_row(form, 4, "Giriş Tarihi:", DATE_HINT, calendar=True),
+            "cikis": add_form_row(form, 5, "Çıkış Tarihi:", DATE_HINT, calendar=True),
+            "kisi_sayisi": add_form_row(form, 6, "Kişi Sayısı:"),
         }
         # Kişi sayısı kutusu bir StringVar'a bağlanır; kutu her değiştiğinde (yazma, yapıştırma,
         # programla doldurma) oda no seçenekleri yenilenir. İzleme, self.booking hazır olduktan
@@ -140,65 +106,13 @@ class CustomerPage(ttk.Frame):
         tab = self._add_tab("Rezervasyon Sorgula / İptal")
         form = ttk.Frame(tab)
         form.pack(anchor="w")
-        self.query_entry = self._add_form_row(form, 0, "Rezervasyon No:")
+        self.query_entry = add_form_row(form, 0, "Rezervasyon No:")
         ttk.Button(form, text="Sorgula", command=self._query_reservation).grid(row=0, column=2, padx=5)
 
-        # Her bilgi için bir başlık etiketi ve değeri gösteren bir StringVar oluşturulur.
-        details = ttk.LabelFrame(tab, text="Rezervasyon Bilgileri", padding=10)
+        details, self.detail_vars = create_details_frame(tab)
         details.pack(anchor="w", fill="x", pady=10)
-        self.detail_vars = {}
-        for row, (key, title) in enumerate(DETAIL_FIELDS):
-            ttk.Label(details, text=f"{title}:").grid(row=row, column=0, sticky="w", padx=5, pady=2)
-            self.detail_vars[key] = tk.StringVar()
-            ttk.Label(details, textvariable=self.detail_vars[key]).grid(row=row, column=1, sticky="w", padx=5)
 
         ttk.Button(tab, text="Rezervasyonu İptal Et", command=self._cancel_reservation).pack(anchor="w")
-
-    # ------------------------------------------------------------------
-    # Ortak arayüz yardımcıları
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _add_form_row(parent, row: int, label: str, hint: str = "", widget_class=ttk.Entry,
-                      calendar: bool = False):
-        """Etiket, giriş kutusu, (istenirse) takvim butonu ve (varsa) ipucundan oluşan bir form satırı ekler; giriş kutusunu döner."""
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=4)
-        widget = widget_class(parent, width=25)
-        widget.grid(row=row, column=1, sticky="w", padx=5, pady=4)
-        if calendar:
-            add_calendar_button(parent, widget).grid(row=row, column=2, sticky="w", padx=5)
-        if hint:
-            ttk.Label(parent, text=hint, foreground="gray").grid(row=row, column=3, sticky="w", padx=5)
-        return widget
-
-    @staticmethod
-    def _set_entry(entry, value) -> None:
-        """Giriş kutusunun içeriğini verilen değerle değiştirir."""
-        entry.delete(0, "end")
-        entry.insert(0, str(value))
-
-    @staticmethod
-    def _create_room_table(parent) -> ttk.Treeview:
-        """Oda sütunlarına sahip bir tablo ve dikey kaydırma çubuğu oluşturup tabloyu döner."""
-        container = ttk.Frame(parent)
-        container.pack(fill="both", expand=True, pady=(10, 0))
-        columns = [key for key, _, _ in ROOM_COLUMNS]
-        table = ttk.Treeview(container, columns=columns, show="headings", height=10, selectmode="browse")
-        for key, title, width in ROOM_COLUMNS:
-            table.heading(key, text=title)
-            table.column(key, width=width, anchor="center")
-        scrollbar = ttk.Scrollbar(container, orient="vertical", command=table.yview)
-        table.configure(yscrollcommand=scrollbar.set)
-        table.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-        return table
-
-    @staticmethod
-    def _fill_room_table(table: ttk.Treeview, rooms) -> None:
-        """Tabloyu temizler ve verilen odaları satır olarak ekler (satır kimliği oda numarasıdır)."""
-        table.delete(*table.get_children())
-        for room in rooms:
-            values = (room.no, room.tip, room.kapasite, format_price(room.gecelik_fiyat))
-            table.insert("", "end", iid=str(room.no), values=values)
 
     # ------------------------------------------------------------------
     # Uygun oda arama
@@ -210,7 +124,7 @@ class CustomerPage(ttk.Frame):
         if rooms is None:  # Hata mesajı run_safely tarafından gösterildi.
             return
         self.last_search = values  # Oda seçilince rezervasyon formuna bu değerler aktarılır.
-        self._fill_room_table(self.result_table, rooms)
+        fill_room_table(self.result_table, rooms)
         if not rooms:
             messagebox.showinfo("Sonuç", "Bu kriterlere uygun oda bulunamadı.", parent=self)
 
@@ -222,10 +136,10 @@ class CustomerPage(ttk.Frame):
             return
         giris, cikis, kisi_sayisi = self.last_search
         self._clear_booking_form()  # Önceki müşterinin bilgileri yeni seçime karışmasın.
-        self._set_entry(self.booking["oda_no"], selection[0])
-        self._set_entry(self.booking["giris"], giris)
-        self._set_entry(self.booking["cikis"], cikis)
-        self._set_entry(self.booking["kisi_sayisi"], kisi_sayisi)
+        set_entry(self.booking["oda_no"], selection[0])
+        set_entry(self.booking["giris"], giris)
+        set_entry(self.booking["cikis"], cikis)
+        set_entry(self.booking["kisi_sayisi"], kisi_sayisi)
         self.notebook.select(self.booking_tab)
 
     # ------------------------------------------------------------------
@@ -300,26 +214,12 @@ class CustomerPage(ttk.Frame):
         if details is None:
             return
         self.queried_id = details["id"]
-        shown = self._format_details(details)
-        for key, var in self.detail_vars.items():
-            var.set(shown[key])
+        show_details(self.detail_vars, details)
 
     def _clear_details(self) -> None:
         """Gösterilen rezervasyon bilgilerini ve sorgulanan numarayı temizler."""
         self.queried_id = None
-        for var in self.detail_vars.values():
-            var.set("")
-
-    @staticmethod
-    def _format_details(details: dict) -> dict:
-        """Rezervasyon bilgilerini ekranda gösterilecek metinlere çevirir (ad soyad, fiyat, durum)."""
-        return {
-            **details,
-            "ad_soyad": f"{details['ad']} {details['soyad']}",
-            "gecelik_fiyat": format_price(details["gecelik_fiyat"]),
-            "toplam_ucret": format_price(details["toplam_ucret"]),
-            "durum": STATUS_TEXTS.get(details["durum"], details["durum"]),
-        }
+        show_details(self.detail_vars, None)
 
     def _cancel_reservation(self) -> None:
         """Sorgulanan rezervasyonu onay alarak iptal eder ve güncel durumunu gösterir."""

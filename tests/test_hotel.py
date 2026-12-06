@@ -13,7 +13,7 @@ from pathlib import Path
 import storage
 import validators
 from hotel import Hotel
-from models import STATUS_ACTIVE, STATUS_CANCELLED, Reservation, Room, date_to_str
+from models import STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED, Reservation, Room, date_to_str
 from validators import ValidationError
 
 TMP_DIR = Path(__file__).parent / "_tmp_data"
@@ -145,7 +145,8 @@ class RoomTests(HotelTestCase):
         with self.assertRaises(ValidationError):
             self.hotel.delete_room(101)
         self.hotel.cancel_reservation(rez.id)
-        self.hotel.delete_room(101)
+        deleted = self.hotel.delete_room(101)
+        self.assertEqual(deleted.no, 101)  # Silinen oda döner (GUI başarıyı buradan anlar).
         self.assertEqual(self.hotel.total_rooms(), 2)
 
     def test_room_with_finished_stay_can_be_deleted(self) -> None:
@@ -262,6 +263,58 @@ class CustomerCountTests(HotelTestCase):
         self._add_raw_reservation(101, -1, 2)
         self._add_raw_reservation(102, 0, 3)
         self.assertEqual(self.hotel.customer_count(), 1)
+
+
+class DerivedStatusTests(HotelTestCase):
+    """Aktif / tamamlandı / iptal durumunun tarihten türetilmesini test eder."""
+
+    def setUp(self) -> None:
+        """Beş farklı durumda birer rezervasyon ekler."""
+        super().setUp()
+        self.gecmis = self._add_raw_reservation(101, -5, -2)
+        self.bugun_cikis = self._add_raw_reservation(102, -2, 0)
+        self.devam = self._add_raw_reservation(201, -1, 2)
+        self.gelecek = self._add_raw_reservation(101, 5, 7)
+        self.iptal = self._add_raw_reservation(102, 3, 4, durum=STATUS_CANCELLED)
+
+    def test_counts_by_derived_status(self) -> None:
+        """Aktif = devam eden + gelecek; tamamlanan ve iptal ayrı sayılır."""
+        self.assertEqual(self.hotel.count_reservations(STATUS_ACTIVE), 2)
+        self.assertEqual(self.hotel.count_reservations(STATUS_COMPLETED), 2)
+        self.assertEqual(self.hotel.count_reservations(STATUS_CANCELLED), 1)
+        self.assertEqual(self.hotel.count_reservations(), 5)
+
+    def test_summary_total_is_sum_of_statuses(self) -> None:
+        """Özette toplam = aktif + tamamlanan + iptal."""
+        ozet = self.hotel.get_summary(date.today())
+        self.assertEqual(ozet["aktif_rezervasyon"], 2)
+        self.assertEqual(ozet["tamamlanan_rezervasyon"], 2)
+        self.assertEqual(
+            ozet["toplam_rezervasyon"],
+            ozet["aktif_rezervasyon"] + ozet["tamamlanan_rezervasyon"] + ozet["iptal_rezervasyon"],
+        )
+
+    def test_reservation_status_and_details(self) -> None:
+        """reservation_status ve reservation_details türetilmiş durumu döner; JSON alanı değişmez."""
+        beklenen = [
+            (self.gecmis, STATUS_COMPLETED),
+            (self.bugun_cikis, STATUS_COMPLETED),
+            (self.devam, STATUS_ACTIVE),
+            (self.gelecek, STATUS_ACTIVE),
+            (self.iptal, STATUS_CANCELLED),
+        ]
+        for rez, durum in beklenen:
+            self.assertEqual(self.hotel.reservation_status(rez), durum)
+            self.assertEqual(self.hotel.reservation_details(rez.id)["durum"], durum)
+        self.assertEqual(self.gecmis.durum, STATUS_ACTIVE)
+
+    def test_active_definition_matches_delete_rule(self) -> None:
+        """Devam eden kaydın odası silinemez; yalnızca tamamlanmış kaydı olan oda silinebilir."""
+        with self.assertRaises(ValidationError):
+            self.hotel.delete_room(201)
+        self.hotel.cancel_reservation(self.gelecek.id)
+        self.assertEqual(self.hotel._unfinished_room_reservations(101), [])
+        self.hotel.delete_room(101)
 
 
 class ValidationTests(HotelTestCase):
@@ -474,6 +527,134 @@ class RoomsForGuestsTests(HotelTestCase):
         self.hotel.rooms_for_guests(1).clear()
         self.hotel.rooms_for_guests("abc").clear()
         self.assertEqual(self.hotel.total_rooms(), 3)
+
+
+class AdminTests(HotelTestCase):
+    """Yönetici bilgisi okuma ve giriş kontrolü."""
+
+    def _write_admin(self, icerik: str = '{"kullanici_adi": "admin", "sifre": "admin123"}') -> None:
+        """Geçici klasöre admin.json yazar."""
+        (TMP_DIR / "admin.json").write_text(icerik, encoding="utf-8")
+
+    def test_load_admin_success(self) -> None:
+        """Geçerli dosyada bilgiler döner, hata mesajı None olur."""
+        self._write_admin()
+        admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
+        self.assertEqual(admin, {"kullanici_adi": "admin", "sifre": "admin123"})
+        self.assertIsNone(mesaj)
+
+    def test_load_admin_missing_file(self) -> None:
+        """Dosya yoksa (None, mesaj) döner."""
+        admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
+        self.assertIsNone(admin)
+        self.assertEqual(mesaj, "admin.json dosyası bulunamadı.")
+
+    def test_load_admin_bad_files(self) -> None:
+        """Bozuk JSON, sözlük olmayan kök, eksik veya metin olmayan alan çökmeden hata verir."""
+        for icerik in ("{bozuk", "[]", '{"kullanici_adi": "admin"}', '{"sifre": "x"}',
+                       '{"kullanici_adi": "admin", "sifre": 123}'):
+            with self.subTest(icerik=icerik):
+                self._write_admin(icerik)
+                admin, mesaj = storage.load_admin(TMP_DIR / "admin.json")
+                self.assertIsNone(admin)
+                self.assertIsNotNone(mesaj)
+
+    def test_check_admin_correct(self) -> None:
+        """Doğru bilgilerde True döner; kullanıcı adındaki boşluk yok sayılır."""
+        self._write_admin()
+        self.assertTrue(self.hotel.check_admin("admin", "admin123"))
+        self.assertTrue(self.hotel.check_admin("  admin ", "admin123"))
+
+    def test_check_admin_wrong_credentials_same_message(self) -> None:
+        """Yanlış kullanıcı ve yanlış şifre aynı mesajı verir; şifre boşluğu önemlidir."""
+        self._write_admin()
+        mesajlar = []
+        for kullanici, sifre in (("baska", "admin123"), ("admin", "yanlis"), ("admin", "admin123 ")):
+            with self.assertRaises(ValidationError) as ctx:
+                self.hotel.check_admin(kullanici, sifre)
+            mesajlar.append(str(ctx.exception))
+        self.assertEqual(set(mesajlar), {"Kullanıcı adı veya şifre hatalı."})
+
+    def test_check_admin_empty_fields(self) -> None:
+        """Boş, boşluk veya None alanlar hata verir."""
+        self._write_admin()
+        for kullanici, sifre in (("", "admin123"), ("admin", ""), ("   ", "x"), (None, None)):
+            with self.subTest(kullanici=kullanici, sifre=sifre):
+                with self.assertRaises(ValidationError) as ctx:
+                    self.hotel.check_admin(kullanici, sifre)
+                self.assertEqual(str(ctx.exception), "Kullanıcı adı ve şifre boş bırakılamaz.")
+
+    def test_check_admin_missing_file_raises(self) -> None:
+        """admin.json yoksa giriş reddedilir; Hotel açılışında hata uyarısı çıkmaz."""
+        self.assertFalse(any("admin" in hata for hata in self.hotel.load_errors))
+        with self.assertRaises(ValidationError) as ctx:
+            self.hotel.check_admin("admin", "admin123")
+        self.assertTrue(str(ctx.exception).startswith("Yönetici bilgileri okunamadı: "))
+
+
+class RoomTypeStatsTests(HotelTestCase):
+    """Oda tipine göre en popüler tip ve gelir istatistikleri."""
+
+    def test_no_reservations(self) -> None:
+        """Rezervasyon yoksa en popüler tip None, gelirler 0.0 olur."""
+        self.assertIsNone(self.hotel.most_popular_room_type())
+        self.assertEqual(
+            self.hotel.revenue_by_room_type(), {"tek": 0.0, "çift": 0.0, "aile": 0.0, "suit": 0.0}
+        )
+
+    def test_most_popular_ignores_cancelled(self) -> None:
+        """İptal edilmiş rezervasyonlar sayılmaz."""
+        self._make_reservation(101, 10, 12)
+        for gun in (20, 30):
+            self.hotel.cancel_reservation(self._make_reservation(102, gun, gun + 2).id)
+        self.assertEqual(self.hotel.most_popular_room_type(), "tek")
+
+    def test_most_popular_tie_uses_room_types_order(self) -> None:
+        """Eşitlikte ROOM_TYPES sırasında önce gelen tip seçilir."""
+        self._make_reservation(201, 10, 12)
+        self._make_reservation(102, 10, 12)
+        self.assertEqual(self.hotel.most_popular_room_type(), "çift")
+
+    def test_most_popular_ignores_deleted_room(self) -> None:
+        """Odası silinmiş rezervasyon sayılmaz."""
+        self._add_raw_reservation(101, -5, -3)
+        self._add_raw_reservation(101, -3, -1)
+        self._make_reservation(201, 10, 12)
+        self.hotel.delete_room(101)
+        self.assertEqual(self.hotel.most_popular_room_type(), "aile")
+
+    def test_most_popular_only_deleted_rooms_is_none(self) -> None:
+        """Yalnızca silinmiş odalara ait rezervasyon varsa None döner."""
+        self._add_raw_reservation(101, -5, -3)
+        self.hotel.delete_room(101)
+        self.assertIsNone(self.hotel.most_popular_room_type())
+
+    def test_revenue_has_all_types_and_excludes_cancelled(self) -> None:
+        """Tüm tipler sırayla bulunur; iptaller hariç tutulur."""
+        self._make_reservation(101, 10, 12)  # 2 x 1000
+        self._make_reservation(102, 10, 11)  # 1 x 1500
+        iptal = self._make_reservation(201, 10, 11)
+        self.hotel.cancel_reservation(iptal.id)
+        gelir = self.hotel.revenue_by_room_type()
+        self.assertEqual(list(gelir), ["tek", "çift", "aile", "suit"])
+        self.assertEqual(gelir, {"tek": 2000.0, "çift": 1500.0, "aile": 0.0, "suit": 0.0})
+
+    def test_revenue_deleted_room_goes_to_dash_key(self) -> None:
+        """Odası silinmiş rezervasyonun geliri "-" altında toplanır; toplam total_revenue ile aynıdır."""
+        self._add_raw_reservation(101, -5, -3)  # toplam_ucret 1000
+        self._make_reservation(102, 10, 12)  # 3000
+        self.hotel.delete_room(101)
+        gelir = self.hotel.revenue_by_room_type()
+        self.assertEqual(gelir["-"], 1000.0)
+        self.assertEqual(gelir["çift"], 3000.0)
+        self.assertEqual(sum(gelir.values()), self.hotel.total_revenue())
+
+    def test_revenue_has_no_dash_key_without_deleted_rooms(self) -> None:
+        """Silinmiş oda yoksa "-" anahtarı eklenmez ve toplam total_revenue ile aynıdır."""
+        self._make_reservation(201, 10, 12)
+        gelir = self.hotel.revenue_by_room_type()
+        self.assertNotIn("-", gelir)
+        self.assertEqual(sum(gelir.values()), self.hotel.total_revenue())
 
 
 if __name__ == "__main__":
