@@ -3,10 +3,15 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from gui.admin import AdminLoginPage, AdminPage
 from gui.customer import CustomerPage
 from gui.home import HomePage
 from storage import StorageError
 from validators import ValidationError
+
+
+# Yalnızca giriş yapmış yöneticinin görebileceği sayfalar.
+PROTECTED_FRAMES = {"admin"}
 
 
 class App(tk.Tk):
@@ -16,6 +21,7 @@ class App(tk.Tk):
         """Pencereyi ve tüm sayfaları kurar, ana ekranı gösterir."""
         super().__init__()
         self.hotel = hotel
+        self.admin_logged_in = False  # Yönetici oturumu açık mı?
         self.title("Mini Otel Rezervasyon Sistemi")
         self.geometry("900x620")
         self.minsize(800, 560)
@@ -27,28 +33,41 @@ class App(tk.Tk):
         container.grid_columnconfigure(0, weight=1)
 
         self.frames = {}
-        for name, page_class in (("home", HomePage), ("customer", CustomerPage)):
+        pages = (
+            ("home", HomePage),
+            ("customer", CustomerPage),
+            ("admin_login", AdminLoginPage),
+            ("admin", AdminPage),
+        )
+        for name, page_class in pages:
             frame = page_class(container, self)
             frame.grid(row=0, column=0, sticky="nsew")
             self.frames[name] = frame
 
-        self._build_exit_button()
         self._show_load_errors()
         self.show_frame("home")
 
-    def _build_exit_button(self) -> None:
-        """Sağ üst köşeye tüm sayfalarda görünen tek bir Çıkış butonu koyar."""
-        # place: sayfa düzenini (yüksekliğini) etkilemez; container'dan sonra
-        # oluşturulduğu için sayfaların üstünde kalır.
-        ttk.Button(self, text="Çıkış", command=self.destroy).place(
-            relx=1.0, x=-10, y=10, anchor="ne"
-        )
-
     def show_frame(self, name: str) -> None:
-        """Verilen adlı sayfanın verisini tazeler ve öne çıkarır."""
+        """Verilen adlı sayfanın verisini tazeler ve öne çıkarır; korumalı sayfada oturum yoksa giriş sayfasını açar."""
+        if name in PROTECTED_FRAMES and not self.admin_logged_in:
+            name = "admin_login"
         frame = self.frames[name]
         frame.on_show()
         frame.tkraise()
+
+    def login_admin(self, kullanici_adi: str, sifre: str) -> bool:
+        """Bilgileri Hotel'e doğrulatır; doğruysa oturumu açıp yönetici panelini gösterir."""
+        if not self.run_safely(self.hotel.check_admin, kullanici_adi, sifre):
+            return False  # Hata mesajı run_safely tarafından gösterildi.
+        self.admin_logged_in = True
+        self.show_frame("admin")
+        return True
+
+    def logout_admin(self) -> None:
+        """Yönetici oturumunu kapatır, giriş formunu temizler ve ana ekrana döner."""
+        self.admin_logged_in = False
+        self.frames["admin_login"].clear()
+        self.show_frame("home")
 
     def run_safely(self, func, *args):
         """func(*args) çağırır; hata olursa mesaj gösterip None döner."""

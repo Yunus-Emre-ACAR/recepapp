@@ -16,6 +16,8 @@ ROOM_TYPES = ("tek", "çift", "aile", "suit")
 # Rezervasyon durumları.
 STATUS_ACTIVE = "aktif"
 STATUS_CANCELLED = "iptal"
+# JSON'a yazılmaz; iptal edilmemiş ve çıkışı bugün/geçmişte olan rezervasyonun hesaplanan (türetilen) durumudur.
+STATUS_COMPLETED = "tamamlandi"
 RESERVATION_STATUSES = (STATUS_ACTIVE, STATUS_CANCELLED)
 
 

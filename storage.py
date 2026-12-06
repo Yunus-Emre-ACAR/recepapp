@@ -8,6 +8,7 @@ from models import Reservation, Room
 DATA_DIR = Path(__file__).parent / "data"
 ROOMS_FILE = DATA_DIR / "rooms.json"
 RESERVATIONS_FILE = DATA_DIR / "reservations.json"
+ADMIN_FILE = DATA_DIR / "admin.json"
 
 _SUFFIX = "Boş liste ile devam ediliyor."
 
@@ -16,19 +17,27 @@ class StorageError(Exception):
     """Dosyaya yazılamadığında fırlatılır; mesajı Türkçe ve kullanıcıya gösterilebilir."""
 
 
-def _read_json_list(path: Path, from_dict) -> tuple[list, str | None]:
-    """JSON listesini okuyup her kaydı from_dict ile nesneye çevirir; hata olursa ([], mesaj) döner."""
+def _read_json(path: Path) -> tuple[object, str | None]:
+    """JSON dosyasını okuyup çözer; (veri, None) veya hata olursa (None, hata nedeni) döner."""
     ad = path.name
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return [], f"{ad} dosyası bulunamadı. {_SUFFIX}"
+        return None, f"{ad} dosyası bulunamadı."
     except (OSError, UnicodeDecodeError) as hata:
-        return [], f"{ad} dosyası okunamadı ({hata}). {_SUFFIX}"
+        return None, f"{ad} dosyası okunamadı ({hata})."
     try:
-        data = json.loads(text)
+        return json.loads(text), None
     except ValueError:
-        return [], f"{ad} dosyası bozuk (geçersiz JSON). {_SUFFIX}"
+        return None, f"{ad} dosyası bozuk (geçersiz JSON)."
+
+
+def _read_json_list(path: Path, from_dict) -> tuple[list, str | None]:
+    """JSON listesini okuyup her kaydı from_dict ile nesneye çevirir; hata olursa ([], mesaj) döner."""
+    ad = path.name
+    data, hata = _read_json(path)
+    if hata is not None:
+        return [], f"{hata} {_SUFFIX}"
     if not isinstance(data, list):
         return [], f"{ad} dosyası bozuk (kök eleman liste olmalıdır). {_SUFFIX}"
     try:
@@ -55,6 +64,19 @@ def load_rooms(path: Path = ROOMS_FILE) -> tuple[list[Room], str | None]:
 def load_reservations(path: Path = RESERVATIONS_FILE) -> tuple[list[Reservation], str | None]:
     """Rezervasyonları dosyadan okur; (rezervasyon listesi, hata mesajı veya None) döner."""
     return _read_json_list(path, Reservation.from_dict)
+
+
+def load_admin(path: Path = ADMIN_FILE) -> tuple[dict | None, str | None]:
+    """Yönetici bilgisini okur; ({"kullanici_adi", "sifre"}, None) veya (None, hata mesajı) döner."""
+    data, hata = _read_json(path)
+    if hata is not None:
+        return None, hata
+    if not isinstance(data, dict):
+        return None, f"{path.name} dosyası bozuk (kök eleman sözlük olmalıdır)."
+    for anahtar in ("kullanici_adi", "sifre"):
+        if not isinstance(data.get(anahtar), str):
+            return None, f"{path.name} dosyasında '{anahtar}' alanı eksik veya hatalı."
+    return {"kullanici_adi": data["kullanici_adi"], "sifre": data["sifre"]}, None
 
 
 def save_rooms(rooms: list[Room], path: Path = ROOMS_FILE) -> None:
