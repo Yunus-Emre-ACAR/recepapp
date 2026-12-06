@@ -19,6 +19,7 @@ from gui.widgets import (
     format_percent,
     format_price,
     set_entry,
+    selected_row_id,
     show_details,
     status_text,
 )
@@ -269,11 +270,7 @@ class RoomSection(AdminSection):
 
     def _selected_room_no(self):
         """Tabloda seçili odanın numarasını döner; seçim yoksa uyarı gösterip None döner."""
-        selection = self.table.selection()
-        if not selection:
-            messagebox.showwarning("Uyarı", "Lütfen tablodan bir oda seçin.", parent=self)
-            return None
-        return selection[0]
+        return selected_row_id(self.table, self, "Lütfen tablodan bir oda seçin.")
 
     def _on_select(self, event=None) -> None:
         """Seçilen odanın bilgilerini Hotel'den alıp forma yazar; Oda No değiştirilemez olur."""
@@ -449,11 +446,7 @@ class ReservationSection(SearchableSection):
 
     def _selected_id(self):
         """Tabloda seçili rezervasyonun numarasını döner; seçim yoksa uyarı gösterip None döner."""
-        selection = self.table.selection()
-        if not selection:
-            messagebox.showwarning("Uyarı", "Lütfen tablodan bir rezervasyon seçin.", parent=self)
-            return None
-        return selection[0]
+        return selected_row_id(self.table, self, "Lütfen tablodan bir rezervasyon seçin.")
 
     def _on_select(self, event=None) -> None:
         """Seçilen rezervasyonun bilgilerini Hotel'den alıp bilgi kutusunda ve düzenleme formunda gösterir."""

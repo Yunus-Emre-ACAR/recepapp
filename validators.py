@@ -47,6 +47,8 @@ def validate_not_past(tarih: date, field_name: str = "Giriş tarihi", today: dat
 def parse_positive_int(value, field_name: str) -> int:
     """Pozitif tam sayıyı int olarak döner; bool, ondalık ve metin hatalıdır."""
     hata = ValidationError(f"{field_name} pozitif bir tam sayı olmalıdır.")
+    if isinstance(value, str):
+        require_text(value, field_name)  # Boş metin için "boş bırakılamaz" hatası
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise hata
     try:
@@ -61,6 +63,8 @@ def parse_positive_int(value, field_name: str) -> int:
 def parse_positive_float(value, field_name: str) -> float:
     """Pozitif sayıyı float olarak döner; metindeki virgül noktaya çevrilir."""
     hata = ValidationError(f"{field_name} pozitif bir sayı olmalıdır.")
+    if isinstance(value, str):
+        require_text(value, field_name)  # Boş metin için "boş bırakılamaz" hatası
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise hata
     try:

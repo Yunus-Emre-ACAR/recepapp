@@ -4,7 +4,7 @@ Burada yalnızca gösterim biçimlendirmesi ve widget kurulumu yapılır; iş ma
 """
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from gui.date_picker import add_calendar_button
 from models import STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED
@@ -115,6 +115,15 @@ def fill_room_table(table: ttk.Treeview, rooms) -> None:
         (str(room.no), (room.no, room.tip, room.kapasite, format_price(room.gecelik_fiyat)))
         for room in rooms
     ])
+
+
+def selected_row_id(table: ttk.Treeview, parent, message: str) -> str | None:
+    """Tabloda seçili satırın kimliğini döner; seçim yoksa uyarı gösterip None döner."""
+    selection = table.selection()
+    if not selection:
+        messagebox.showwarning("Uyarı", message, parent=parent)
+        return None
+    return selection[0]
 
 
 def create_details_frame(parent, text: str = "Rezervasyon Bilgileri"):
