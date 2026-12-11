@@ -6,6 +6,7 @@ from tkinter import messagebox, ttk
 from gui.admin import AdminLoginPage, AdminPage
 from gui.customer import CustomerPage
 from gui.home import HomePage
+from gui.theme import apply_theme
 from storage import StorageError
 from validators import ValidationError
 
@@ -25,9 +26,9 @@ class App(tk.Tk):
         self.title("Mini Otel Rezervasyon Sistemi")
         self.geometry("900x620")
         self.minsize(800, 560)
-        ttk.Style().configure("Title.TLabel", font=("Helvetica", 18, "bold"))
+        apply_theme(self)  # Stiller sayfalar kurulmadan önce tanımlanmalı.
 
-        container = ttk.Frame(self)
+        container = ttk.Frame(self, style="Page.TFrame")
         container.pack(fill="both", expand=True)
         container.grid_rowconfigure(0, weight=1)
         container.grid_columnconfigure(0, weight=1)

@@ -9,6 +9,7 @@ import tkinter as tk
 from datetime import date, timedelta
 from tkinter import ttk
 
+from gui.theme import ACCENT, ACCENT_LIGHT, BOLD_FONT, HOVER, SURFACE, TEXT
 from models import date_to_str, str_to_date
 
 MONTH_NAMES = (
@@ -19,8 +20,9 @@ MONTH_NAMES = (
 WEEKDAY_NAMES = ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
 GRID_SIZE = 42  # 6 satır x 7 sütun: her ay bu ızgaraya sığar.
 
-TODAY_BG = "#cfe8ff"  # Bugünün açık mavi arka planı
-SELECTED_BG = "#2f6fb5"  # Giriş kutusundaki tarihin koyu mavi arka planı
+# Renkler gui/theme.py'deki paletten gelir.
+TODAY_BG = ACCENT_LIGHT  # Bugünün açık mavi arka planı
+SELECTED_BG = ACCENT  # Giriş kutusundaki tarihin mavi arka planı
 SELECTED_FG = "white"
 
 
@@ -60,6 +62,7 @@ class DatePicker(tk.Toplevel):
         self.title("Tarih Seç")
         self.resizable(False, False)
         self.transient(parent)
+        self.configure(bg=SURFACE)
 
         self.selected = self._initial_date()
         start = self.selected or date.today()
@@ -89,7 +92,7 @@ class DatePicker(tk.Toplevel):
         top = ttk.Frame(self, padding=(6, 6, 6, 0))
         top.pack(fill="x")
         ttk.Button(top, text="<", width=3, command=self.prev_month).pack(side="left")
-        ttk.Label(top, textvariable=self.header, anchor="center").pack(
+        ttk.Label(top, textvariable=self.header, anchor="center", font=BOLD_FONT).pack(
             side="left", expand=True, fill="x"
         )
         ttk.Button(top, text=">", width=3, command=self.next_month).pack(side="right")
@@ -99,17 +102,18 @@ class DatePicker(tk.Toplevel):
         grid = ttk.Frame(self, padding=6)
         grid.pack()
         for column, name in enumerate(WEEKDAY_NAMES):
-            ttk.Label(grid, text=name, anchor="center").grid(row=0, column=column)
+            ttk.Label(grid, text=name, anchor="center", style="Muted.TLabel").grid(row=0, column=column)
         for index in range(GRID_SIZE):
             # index=index: her buton kendi hücre numarasını sabit olarak saklar.
             button = tk.Button(
-                grid, width=3, relief="flat",
+                grid, width=3, relief="flat", bd=0, highlightthickness=0, pady=4, cursor="hand2",
+                activebackground=HOVER, activeforeground=TEXT,
                 command=lambda index=index: self._on_cell(index),
             )
             button.grid(row=index // 7 + 1, column=index % 7, padx=1, pady=1)
             self.day_buttons.append(button)
-        self.default_bg = self.day_buttons[0].cget("bg")
-        self.default_fg = self.day_buttons[0].cget("fg")
+        self.default_bg = SURFACE
+        self.default_fg = TEXT
 
     def _show_month(self) -> None:
         """Gösterilen ayın başlığını ve gün butonlarını günceller."""
