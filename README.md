@@ -12,20 +12,58 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 - **Takvimden tarih seçimi:** tkinter ile yazılmış kendi takvimi (`gui/date_picker.py`); tarih elle de yazılabilir.
 - Gece sayısı, ücret ve istatistikler her zaman verilerden hesaplanır; hatalı girişlerde program çökmez, sebep `messagebox` ile gösterilir.
 
-## Gereksinimler
+## Kurulum
 
-- **Python 3.10 veya üzeri** (kodda `X | None` tip ipuçları kullanılır).
-- **tkinter.** Linux'ta ayrı paket olabilir; ör. Debian/Ubuntu için `python3-tk`.
-- **Opsiyonel:** gelir grafiği için matplotlib ve Pillow'un ImageTk desteği (Debian/Ubuntu: `python3-matplotlib python3-pil.imagetk`, ya da `pip install matplotlib pillow`). Yüklü değilse uygulama yine çalışır, yalnızca yönetici panelindeki "Gelir Grafiğini Göster" butonu devre dışı kalır.
-- Başka üçüncü parti bağımlılık yoktur (`json`, `datetime`, `pathlib`, `hashlib`, `hmac`, `secrets` vb. standart kütüphane).
+1. **Projeyi indirin.** Depoyu klonlayın veya ZIP olarak indirip bir klasöre açın:
+
+   ```bash
+   git clone https://github.com/Yunus-Emre-ACAR/recepapp.git
+   cd recepapp
+   ```
+
+2. **Gereksinimleri kontrol edin:**
+   - **Python 3.10 veya üzeri** (kodda `X | None` tip ipuçları kullanılır). `python3 --version` ile sürümü görebilirsiniz.
+   - **tkinter.** Windows ve macOS'ta Python ile birlikte gelir. Linux'ta ayrı paket olabilir; ör. Debian/Ubuntu için `sudo apt install python3-tk`.
+   - **Opsiyonel:** gelir grafiği için matplotlib ve Pillow'un ImageTk desteği (Debian/Ubuntu: `python3-matplotlib python3-pil.imagetk`, ya da `pip install matplotlib pillow`). Yüklü değilse uygulama yine çalışır, yalnızca yönetici panelindeki "Gelir Grafiğini Göster" butonu devre dışı kalır.
+
+3. **pip ile kurulacak zorunlu bir paket yoktur.** Uygulama yalnızca Python standart kütüphanesini kullanır (`tkinter`, `json`, `datetime`, `pathlib`, `hashlib`, `hmac`, `secrets` vb.); `requirements.txt` gerekmez.
+
+Not: Komut adı işletim sistemine göre değişebilir. Linux ve macOS'ta genellikle `python3`, Windows'ta `python` veya `py` kullanılır. Bu belgedeki `python3` komutlarını kendi sisteminize göre değiştirin.
 
 ## Çalıştırma
 
+Proje klasöründen (repo kökünden):
+
 ```bash
-python3 main.py
+python3 main.py        # Windows'ta: python main.py  (veya: py main.py)
 ```
 
-Yönetici kullanıcı adı ve şifresi `data/admin.json` dosyasındadır; şifre düz metin değil, tuzlu hash olarak saklanır (ayrıntı ve şifre değiştirme komutu için aşağıdaki `data/admin.json` bölümüne bakın).
+Dosya yolları `Path(__file__).parent` ile program dosyasının konumuna göre çözüldüğü için uygulama başka bir dizinden de çalıştırılabilir; `data/` klasörü yine proje içindeki klasör olarak kullanılır:
+
+```bash
+python3 /yol/recepapp/main.py
+```
+
+Açılışta ana ekran gelir: **Müşteri Paneli** (oda listeleme, uygun oda arama, rezervasyon, sorgulama/iptal) ve **Yönetici Girişi** (yönetim paneli) butonları.
+
+## Yönetici (admin) bilgileri
+
+Yönetici paneline ana ekrandaki "Yönetici Girişi" butonuyla girilir. Varsayılan bilgiler:
+
+| Alan | Değer |
+|------|-------|
+| Kullanıcı adı | `admin` |
+| Şifre | `admin123` |
+
+Bu bilgiler `data/admin.json` dosyasındadır. Şifre düz metin olarak saklanmaz: rastgele 16 baytlık `tuz` ile PBKDF2-HMAC-SHA256 (`hashlib.pbkdf2_hmac`, 200.000 tekrar) hesaplanır ve sonuç `sifre_hash` olarak hex metin hâlinde yazılır. Girişte aynı hesap tekrarlanır ve `hmac.compare_digest` ile karşılaştırılır (ayrıntı için aşağıdaki Veri dosyaları bölümüne bakın).
+
+Kullanıcı adını veya şifreyi değiştirmek (ya da dosyayı yeniden oluşturmak) için repo kökünden:
+
+```bash
+python3 -c "import getpass, hotel; hotel.write_admin('admin', getpass.getpass('Şifre: '))"
+```
+
+Şifre ekranda görünmez ve komut geçmişine düşmez. Gerçek bir kullanımda varsayılan şifreyi değiştirin.
 
 ## Örnek veri (demo)
 
@@ -40,13 +78,15 @@ python3 seed_data.py --evet   # onay sormadan devam eder
 
 ## Testler
 
+Proje kökünden:
+
 ```bash
 python3 -m unittest discover -s tests
 ```
 
 Testler (`tests/test_hotel.py`, `tests/test_save_errors.py`) geçici bir klasör kullanır; gerçek `data/` dosyalarına dokunmaz.
 
-## Proje yapısı
+## Klasör yapısı
 
 ```
 recepapp/
@@ -65,17 +105,27 @@ recepapp/
 │   ├── date_picker.py   # Takvimden tarih seçici
 │   └── charts.py        # Gelir grafiği (opsiyonel matplotlib)
 ├── tests/
+│   ├── __init__.py
 │   ├── test_hotel.py        # İş mantığı testleri
 │   └── test_save_errors.py  # Kaydetme hatası testleri
 ├── data/
 │   ├── rooms.json           # Oda kayıtları
 │   ├── reservations.json    # Rezervasyon kayıtları
-│   └── admin.json           # Yönetici giriş bilgileri
+│   └── admin.json           # Yönetici giriş bilgileri (tuzlu hash)
 └── docs/
     ├── test_senaryolari.md  # Elle test senaryoları
     ├── ekran_goruntuleri.md # Ekran görüntüsü listesi
-    └── flowcharts/          # Akış şemaları (.mmd ve .png)
+    ├── sunum_plani.md       # Slayt planı ve 3 dakikalık canlı demo senaryosu
+    └── flowcharts/          # Akış şemaları (her biri .mmd ve .png)
+        ├── 01_genel_akis
+        ├── 02_uygun_oda_arama
+        ├── 03_rezervasyon_olusturma
+        ├── 04_tarih_cakismasi
+        ├── 05_rezervasyon_iptali
+        └── 06_yonetici_girisi
 ```
+
+`seed_data.py` çalıştırıldığında mevcut veriler `data/yedek/` altına yedeklenir; bu klasör `.gitignore` ile takip dışıdır ve depoda yer almaz.
 
 ## Veri dosyaları
 
@@ -105,19 +155,11 @@ Tarihler `GG.AA.YYYY` biçiminde metin (string) olarak saklanır.
 }
 ```
 
-**`data/admin.json`**: Tek bir nesne (liste değil). Şifrenin kendisi saklanmaz: rastgele 16 baytlık `tuz` ile PBKDF2-HMAC-SHA256 (`hashlib.pbkdf2_hmac`, 200.000 tekrar) hesaplanır ve sonuç `sifre_hash` olarak hex metin hâlinde yazılır. Girişte aynı hesap tekrarlanır ve `hmac.compare_digest` ile karşılaştırılır.
+**`data/admin.json`**: Tek bir nesne (liste değil): `kullanici_adi`, `tuz` ve `sifre_hash` (hex). Şifrenin kendisi saklanmaz; hesaplama ve şifre değiştirme komutu için yukarıdaki [Yönetici (admin) bilgileri](#yönetici-admin-bilgileri) bölümüne bakın. Düz metin şifre içeren eski format (`"sifre"` alanı) kabul edilmez; giriş ekranında hata gösterilir ve dosyanın o bölümdeki komutla yeniden oluşturulması gerekir.
 
 ```json
 {"kullanici_adi": "admin", "tuz": "<hex>", "sifre_hash": "<hex>"}
 ```
-
-Kullanıcı adını veya şifreyi değiştirmek (ya da dosyayı yeniden oluşturmak) için repo kökünden:
-
-```bash
-python3 -c "import getpass, hotel; hotel.write_admin('admin', getpass.getpass('Şifre: '))"
-```
-
-Şifre ekranda görünmez ve komut geçmişine düşmez. Düz metin şifre içeren eski format (`"sifre"` alanı) kabul edilmez; giriş ekranında hata gösterilir ve dosyanın bu komutla yeniden oluşturulması gerekir.
 
 ## Kurallar
 
@@ -131,3 +173,4 @@ python3 -c "import getpass, hotel; hotel.write_admin('admin', getpass.getpass('�
 - [Akış şemaları](docs/flowcharts/) (6 Mermaid şeması, `.mmd` ve `.png`)
 - [Test senaryoları](docs/test_senaryolari.md)
 - [Ekran görüntüsü listesi](docs/ekran_goruntuleri.md)
+- [Sunum planı ve 3 dakikalık canlı demo senaryosu](docs/sunum_plani.md)

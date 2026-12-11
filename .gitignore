@@ -3,3 +3,10 @@ CLAUDE.md
 docs/proje.pdf
 __pycache__/
 data/yedek/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

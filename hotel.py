@@ -58,6 +58,20 @@ def _normalize(text: str) -> str:
     return text.replace("I", "ı").replace("İ", "i").lower()
 
 
+# Aramada Türkçe harfler ASCII karşılığına indirilir; böylece "yilmaz" araması "Yılmaz"ı bulur.
+TURKISH_TO_ASCII = str.maketrans("ığüşöç", "igusoc")
+
+# Telefonda alt metin araması için gereken en az rakam sayısı; daha kısa sayılar ("1") yalnızca
+# rezervasyon no ve oda no ile tam eşleşir, yoksa telefonunda 1 geçen herkes listelenirdi.
+MIN_PHONE_SEARCH_DIGITS = 3
+
+
+def _search_key(text: str) -> str:
+    """Metni arama karşılaştırması için hazırlar: Türkçe küçük harfe çevirir, Türkçe harfleri ASCII'ye indirir."""
+    # Büyük harfler önce _normalize ile küçülür (Ş -> ş), sonra ASCII'ye iner (ş -> s).
+    return _normalize(text).translate(TURKISH_TO_ASCII)
+
+
 class Hotel:
     """Odaları ve rezervasyonları yöneten, tüm iş kurallarını uygulayan sınıf."""
 
@@ -162,16 +176,22 @@ class Hotel:
         self._save_rooms(self._replaced(self.rooms, room, updated))
         return updated
 
-    def delete_room(self, no: int | str) -> Room:
-        """Devam eden veya gelecekteki rezervasyonu olmayan odayı siler, dosyayı günceller ve silinen odayı döner.
+    def check_room_deletable(self, no: int | str) -> Room:
+        """Oda silinebiliyorsa odayı döner; oda yoksa veya devam eden/gelecek rezervasyonu varsa hata verir.
 
-        Çıkışı bugün ya da geçmişte olan (bitmiş) rezervasyonlar silmeyi engellemez.
+        Çıkışı bugün ya da geçmişte olan (bitmiş) rezervasyonlar silmeyi engellemez. GUI silme onayı
+        sormadan önce bunu çağırır ki silinemeyecek oda için boşuna onay istenmesin.
         """
         room = self.get_room(no)
         if self._unfinished_room_reservations(room.no):
             raise ValidationError(
                 f"{room.no} numaralı odanın devam eden veya gelecekteki bir rezervasyonu olduğu için silinemez."
             )
+        return room
+
+    def delete_room(self, no: int | str) -> Room:
+        """Silinebilir odayı (check_room_deletable kuralı) siler, dosyayı günceller ve silinen odayı döner."""
+        room = self.check_room_deletable(no)
         self._save_rooms([other for other in self.rooms if other is not room])
         return room
 
@@ -339,8 +359,12 @@ class Hotel:
         return updated
 
     def search_reservations(self, sorgu: str | None) -> list[Reservation]:
-        """Rezervasyon no, ad soyad, telefon veya oda numarasına göre arama yapar."""
-        query = _normalize("" if sorgu is None else str(sorgu).strip())
+        """Rezervasyon no, ad soyad, telefon veya oda numarasına göre arama yapar.
+
+        Rezervasyon no ve oda no tam eşleşir; ad soyad Türkçe harf farkı gözetmeden, telefon ise sorgu en az
+        MIN_PHONE_SEARCH_DIGITS rakamsa metnin bir parçası olarak aranır.
+        """
+        query = _search_key("" if sorgu is None else str(sorgu).strip())
         if not query:
             return list(self.reservations)
         return [rez for rez in self.reservations if self._matches(rez, query)]
@@ -403,6 +427,13 @@ class Hotel:
             tarih = date.today()
         return len({rez.telefon for rez in self.guests_on(tarih)})
 
+    def total_customer_count(self) -> int:
+        """Sistemde rezervasyon oluşturmuş farklı müşteri sayısını döner (telefona göre, iptaller dahil).
+
+        Müşteriler listesi de iptal edilenleri gösterdiği için bu sayı o listeyle tutarlıdır.
+        """
+        return len({rez.telefon for rez in self.reservations})
+
     def get_summary(self, tarih: date | str) -> dict:
         """Yönetici özet ekranı için tüm istatistikleri tek sözlükte toplar."""
         occupied_count = len(self.occupied_rooms_on(tarih))
@@ -417,6 +448,7 @@ class Hotel:
             "iptal_rezervasyon": self.count_reservations(STATUS_CANCELLED),
             "toplam_gelir": self.total_revenue(),
             "musteri_sayisi": self.customer_count(tarih),
+            "toplam_musteri": self.total_customer_count(),
         }
 
     def most_popular_room_type(self) -> str | None:
@@ -600,12 +632,13 @@ class Hotel:
         return max((rez.id for rez in self.reservations), default=0) + 1
 
     def _matches(self, rez: Reservation, query: str) -> bool:
-        """Rezervasyonun arama sorgusuyla eşleşip eşleşmediğini kontrol eder."""
-        full_name = _normalize(f"{rez.ad} {rez.soyad}")
+        """Rezervasyonun (_search_key ile hazırlanmış) arama sorgusuyla eşleşip eşleşmediğini kontrol eder."""
+        full_name = _search_key(f"{rez.ad} {rez.soyad}")
+        phone_query = query.replace(" ", "")  # "0532 123" gibi boşluklu yazım da bulunsun
         return (
             str(rez.id) == query
             or query in full_name
-            or query.replace(" ", "") in rez.telefon
+            or (len(phone_query) >= MIN_PHONE_SEARCH_DIGITS and phone_query in rez.telefon)
             or str(rez.oda_no) == query
         )
 

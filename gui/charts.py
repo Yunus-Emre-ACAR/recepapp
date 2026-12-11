@@ -15,12 +15,17 @@ except ImportError:  # matplotlib veya Tk desteği (Pillow ImageTk) yoksa progra
     MATPLOTLIB_AVAILABLE = False
 
 
-def show_revenue_chart(parent, labels: list[str], values: list[float]) -> None:
-    """Oda tiplerine göre geliri çubuk grafik olarak yeni bir pencerede gösterir."""
+def show_revenue_chart(parent, labels: list[str], values: list[float]) -> tk.Toplevel:
+    """Oda tiplerine göre geliri çubuk grafik olarak yeni bir pencerede gösterir ve pencereyi döner.
+
+    Pencere ana pencereye bağlıdır (transient): onunla birlikte simge durumuna küçülür ve hep üstünde durur.
+    Aynı anda tek pencere olması ve çıkışta kapatılması çağıranın (StatsSection) işidir.
+    """
     if not MATPLOTLIB_AVAILABLE:
         raise RuntimeError("Grafik için matplotlib gerekli, ancak yüklü değil.")
     window = tk.Toplevel(parent)
     window.title("Oda Tipine Göre Gelir Grafiği")
+    window.transient(parent.winfo_toplevel())
     # pyplot yerine Figure kullanılır: global durum/backend tutmaz, doğrudan Tkinter'a gömülür.
     figure = Figure(figsize=(6, 4), dpi=100)
     axis = figure.add_subplot(111)
@@ -34,3 +39,4 @@ def show_revenue_chart(parent, labels: list[str], values: list[float]) -> None:
     canvas = FigureCanvasTkAgg(figure, master=window)
     canvas.draw()
     canvas.get_tk_widget().pack(fill="both", expand=True)
+    return window

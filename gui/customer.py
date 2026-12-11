@@ -27,7 +27,7 @@ class CustomerPage(ttk.Frame):
 
         ttk.Label(self, text="Müşteri Paneli", style="Title.TLabel").pack(pady=(0, 10))
         # Buton önce alta yerleştirilir ki pencere küçülse de görünür kalsın.
-        ttk.Button(self, text="Ana Sayfaya Dön", command=lambda: app.show_frame("home")).pack(
+        ttk.Button(self, text="Ana Sayfaya Dön", command=self.go_home).pack(
             side="bottom", pady=(10, 0)
         )
         self.notebook = ttk.Notebook(self)
@@ -46,6 +46,23 @@ class CustomerPage(ttk.Frame):
         fill_room_table(self.rooms_table, rooms)
         self._refresh_room_choices()
         fill_room_table(self.result_table, [])
+
+    def go_home(self) -> None:
+        """Paneli temizleyip ana sayfaya döner; sonraki müşteri öncekinin verisini görmez.
+
+        Temizlik on_show'da değil burada yapılır: on_show rezervasyon ve iptal sonrası da
+        çağrılır ve iptal sonrası 'İptal Edildi' durumunun ekranda kalması gerekir.
+        """
+        self._clear_booking_form()
+        self.query_entry.delete(0, "end")
+        self._clear_details()
+        for entry in (self.search_giris, self.search_cikis, self.search_kisi, self.search_min, self.search_max):
+            entry.delete(0, "end")
+        self.search_tip.set(ALL_ROOM_TYPES)
+        self.last_search = None
+        fill_room_table(self.result_table, [])
+        self.notebook.select(0)
+        self.app.show_frame("home")
 
     # ------------------------------------------------------------------
     # Sekmelerin oluşturulması
