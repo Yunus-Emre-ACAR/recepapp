@@ -10,6 +10,26 @@ from datetime import date
 from tkinter import messagebox, ttk
 
 from gui.charts import MATPLOTLIB_AVAILABLE, show_revenue_chart
+from gui.theme import (
+    ACCENT,
+    ACCENT_DARK,
+    BOLD_FONT,
+    BORDER,
+    CARD_VALUE_FONT,
+    DANGER,
+    DANGER_DARK,
+    HEADER_FONT,
+    LIGHT_FG,
+    LOGIN_BG,
+    MENU_FONT,
+    MUTED,
+    SIDEBAR_BG,
+    SIDEBAR_HOVER,
+    SIDEBAR_MUTED,
+    SMALL_FONT,
+    SURFACE,
+    TITLE_FONT,
+)
 from gui.widgets import (
     ROOM_COLUMNS,
     add_form_row,
@@ -26,45 +46,21 @@ from gui.widgets import (
 )
 from models import ROOM_TYPES, date_to_str
 
-# ----------------------------------------------------------------------
-# Yönetici teması: renkler ve yazı tipleri (müşteri panelinden ayrı görünüm)
-# ----------------------------------------------------------------------
-LOGIN_BG = "#141b2d"  # Giriş ekranının koyu zemini
-SIDEBAR_BG = "#1f2a44"  # Yan menü ve giriş kartı (lacivert)
-SIDEBAR_HOVER = "#2c3a5c"  # Fare üstündeyken menü butonu
-LIGHT_FG = "#e6e9f0"  # Koyu zemin üzerindeki açık yazı
-MUTED_FG = "#8a94a8"  # Soluk açıklama yazısı
-ACCENT = "#2e86de"  # Vurgu rengi: aktif menü, bölüm başlığı, seçili satır
-ACCENT_DARK = "#1f6fbf"
-DANGER = "#c0392b"  # Sil, İptal Et ve Çıkış Yap butonları
-DANGER_DARK = "#a93226"
-CARD_BG = "#ffffff"  # Özet kartlarının zemini
-CARD_BORDER = "#c8cfdb"
-
-TITLE_FONT = ("Helvetica", 18, "bold")
-HEADER_FONT = ("Helvetica", 13, "bold")
-MENU_FONT = ("Helvetica", 11)
-BOLD_FONT = ("Helvetica", 10, "bold")
-CARD_VALUE_FONT = ("Helvetica", 20, "bold")
-SMALL_FONT = ("Helvetica", 9)
+# Renkler ve yazı tipleri gui/theme.py'den gelir (tek kaynak). Yönetici paneli koyu yan menü ve
+# mavi başlık şeridiyle müşteri panelinden ayrı görünür; butonlar, tablolar ve giriş kutuları ortaktır.
 SIDEBAR_WIDTH = 180
 
 
 def configure_admin_styles() -> None:
-    """Yönetici ekranlarının ttk stillerini tanımlar; yalnızca 'Admin.' önekli stiller değişir, müşteri paneli etkilenmez."""
+    """Yönetici ekranlarına özel ttk stillerini tanımlar; yalnızca 'Admin.' önekli stiller değişir, müşteri paneli etkilenmez."""
     style = ttk.Style()
     style.configure("Admin.Login.TFrame", background=LOGIN_BG)
     style.configure("Admin.Header.TLabel", background=ACCENT, foreground="white",
-                    font=HEADER_FONT, padding=(12, 8))
-    style.configure("Admin.Treeview", rowheight=22)
-    style.map("Admin.Treeview", background=[("selected", ACCENT)], foreground=[("selected", "white")])
+                    font=HEADER_FONT, padding=(14, 7))
+    # Admin.Treeview ortak Treeview stilini devralır; yalnızca başlığı lacivert yapılır.
     style.configure("Admin.Treeview.Heading", background=SIDEBAR_BG, foreground="white",
-                    font=BOLD_FONT, relief="flat")
+                    bordercolor=SIDEBAR_BG, lightcolor=SIDEBAR_BG, darkcolor=SIDEBAR_BG)
     style.map("Admin.Treeview.Heading", background=[("active", SIDEBAR_HOVER)])
-    style.configure("Admin.TButton", background=ACCENT, foreground="white")
-    style.map("Admin.TButton", background=[("active", ACCENT_DARK)])
-    style.configure("Admin.Danger.TButton", background=DANGER, foreground="white")
-    style.map("Admin.Danger.TButton", background=[("active", DANGER_DARK)])
 
 
 def create_flat_button(parent, text: str, command, bg: str = SIDEBAR_BG,
@@ -101,7 +97,7 @@ class AdminLoginPage(ttk.Frame):
         card.place(relx=0.5, rely=0.5, anchor="center")
         tk.Label(card, text="Yönetici Girişi", font=TITLE_FONT, bg=SIDEBAR_BG, fg="white").grid(
             row=0, column=0, columnspan=2, pady=(0, 4))
-        tk.Label(card, text="Yönetim paneline erişmek için giriş yapın.", bg=SIDEBAR_BG, fg=MUTED_FG).grid(
+        tk.Label(card, text="Yönetim paneline erişmek için giriş yapın.", bg=SIDEBAR_BG, fg=SIDEBAR_MUTED).grid(
             row=1, column=0, columnspan=2, pady=(0, 20))
         self.username_entry = self._add_field(card, 2, "Kullanıcı Adı:")
         self.password_entry = self._add_field(card, 3, "Şifre:", show="*")
@@ -144,17 +140,17 @@ class AdminLoginPage(ttk.Frame):
 # Panel bölümleri
 # ----------------------------------------------------------------------
 class AdminSection(ttk.Frame):
-    """Tüm panel bölümlerinin ortak tabanı: renkli başlık şeridi ve içerik çerçevesi (self.body)."""
+    """Tüm panel bölümlerinin ortak tabanı: renkli başlık şeridi ve altında beyaz içerik kartı (self.body)."""
 
     def __init__(self, parent, app, title: str) -> None:
-        """Başlık şeridini ve bölüm içeriğinin yerleşeceği çerçeveyi oluşturur."""
-        super().__init__(parent)
+        """Açık zemin üzerinde başlık şeridini ve bölüm içeriğinin yerleşeceği beyaz kartı oluşturur."""
+        super().__init__(parent, style="Page.TFrame")
         self.app = app
         self.title = title
         self.header = ttk.Label(self, text=title, style="Admin.Header.TLabel")
         self.header.pack(fill="x", padx=10, pady=(10, 0))
-        self.body = ttk.Frame(self, padding=10)
-        self.body.pack(fill="both", expand=True)
+        self.body = ttk.Frame(self, style="Card.TFrame", padding=10)
+        self.body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     def on_show(self) -> None:
         """Bölüm her açıldığında çağrılır; verisi olan bölümler bunu ezip tazeler."""
@@ -180,14 +176,14 @@ CARD_COLUMNS = 2  # Dar pencerede (800 px) de büyük değerler kesilmesin diye 
 
 def create_card(parent, row: int, column: int, label: str, note: str = "", columnspan: int = 1) -> tk.StringVar:
     """Başlık, büyük değer ve küçük nottan oluşan bir kart ekler; değerin StringVar'ını döner."""
-    card = tk.Frame(parent, bg=CARD_BG, highlightbackground=CARD_BORDER, highlightthickness=1,
-                    padx=14, pady=12)
-    card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew", padx=6, pady=6)
+    card = tk.Frame(parent, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1,
+                    padx=14, pady=10)
+    card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew", padx=5, pady=4)
     value = tk.StringVar()
-    tk.Label(card, text=label, bg=CARD_BG, fg=MUTED_FG, font=BOLD_FONT).pack(anchor="w")
-    tk.Label(card, textvariable=value, bg=CARD_BG, fg=SIDEBAR_BG, font=CARD_VALUE_FONT).pack(
-        anchor="w", pady=(6, 2))
-    tk.Label(card, text=note, bg=CARD_BG, fg=MUTED_FG, font=SMALL_FONT).pack(anchor="w")
+    tk.Label(card, text=label, bg=SURFACE, fg=MUTED, font=BOLD_FONT).pack(anchor="w")
+    tk.Label(card, textvariable=value, bg=SURFACE, fg=SIDEBAR_BG, font=CARD_VALUE_FONT).pack(
+        anchor="w", pady=(2, 0))
+    tk.Label(card, text=note, bg=SURFACE, fg=MUTED, font=SMALL_FONT).pack(anchor="w")
     return value
 
 
@@ -199,9 +195,9 @@ def create_search_bar(parent, on_search, on_show_all, hint: str) -> ttk.Entry:
     entry = ttk.Entry(bar, width=20)
     entry.pack(side="left", padx=5)
     entry.bind("<Return>", on_search)
-    ttk.Button(bar, text="Ara", command=on_search, style="Admin.TButton").pack(side="left")
+    ttk.Button(bar, text="Ara", command=on_search, style="Accent.TButton").pack(side="left")
     ttk.Button(bar, text="Tümünü Göster", command=on_show_all).pack(side="left", padx=5)
-    ttk.Label(bar, text=hint, foreground="gray").pack(side="left")
+    ttk.Label(bar, text=hint, style="Muted.TLabel").pack(side="left")
     return entry
 
 
@@ -258,9 +254,9 @@ class RoomSection(AdminSection):
         }
         self.form["tip"].configure(values=ROOM_TYPES, state="readonly")
         add_button_row(form, (
-            ("Ekle", self._add_room, "Admin.TButton"),
-            ("Güncelle", self._update_room, "Admin.TButton"),
-            ("Sil", self._delete_room, "Admin.Danger.TButton"),
+            ("Ekle", self._add_room, "Accent.TButton"),
+            ("Güncelle", self._update_room, "Accent.TButton"),
+            ("Sil", self._delete_room, "Danger.TButton"),
             ("Temizle", self._clear_form, "TButton"),
         )).grid(row=4, column=0, columnspan=4, sticky="w", padx=5, pady=(8, 4))
 
@@ -351,7 +347,7 @@ RESERVATION_COLUMNS = (
     ("durum", "Durum", 85),
 )
 # Dar pencerede (800 px) form ile bilgi kutusu yan yana sığsın diye form kutuları biraz daraltılır.
-EDIT_ENTRY_WIDTH = 16
+EDIT_ENTRY_WIDTH = 14
 
 
 class SearchableSection(AdminSection):
@@ -438,8 +434,8 @@ class ReservationSection(SearchableSection):
         for entry in self.form.values():
             entry.configure(width=EDIT_ENTRY_WIDTH)
         add_button_row(form, (
-            ("Güncelle", self._update_reservation, "Admin.TButton"),
-            ("İptal Et", self._cancel_reservation, "Admin.Danger.TButton"),
+            ("Güncelle", self._update_reservation, "Accent.TButton"),
+            ("İptal Et", self._cancel_reservation, "Danger.TButton"),
         )).grid(row=7, column=0, columnspan=3, sticky="w", padx=5, pady=(6, 2))
 
         details, self.detail_vars = create_details_frame(area)
@@ -528,8 +524,8 @@ class ReservationSection(SearchableSection):
 CUSTOMER_COLUMNS = (
     ("ad", "Ad", 80),
     ("soyad", "Soyad", 80),
-    ("telefon", "Telefon", 100),
-    ("id", "Rez. No", 55),
+    ("telefon", "Telefon", 95),
+    ("id", "Rez. No", 60),
     ("oda", "Oda", 45),
     ("giris", "Giriş", 80),
     ("cikis", "Çıkış", 80),
@@ -563,9 +559,9 @@ class CustomerSection(SearchableSection):
 # Doluluk tablolarının sütunları: (anahtar, başlık, genişlik).
 OCCUPANCY_ROOM_COLUMNS = (("no", "Oda No", 70), ("tip", "Tip", 90))
 GUEST_COLUMNS = (
-    ("id", "Rez. No", 55),
+    ("id", "Rez. No", 60),
     ("musteri", "Ad Soyad", 130),
-    ("telefon", "Telefon", 100),
+    ("telefon", "Telefon", 95),
     ("oda", "Oda", 45),
     ("giris", "Giriş", 80),
     ("cikis", "Çıkış", 80),
@@ -594,7 +590,7 @@ class OccupancySection(AdminSection):
         bar.pack(fill="x")
         self.date_entry = add_form_row(bar, 0, "Tarih:", calendar=True)
         self.date_entry.bind("<Return>", self._show)
-        ttk.Button(bar, text="Göster", command=self._show, style="Admin.TButton").grid(row=0, column=3, padx=5)
+        ttk.Button(bar, text="Göster", command=self._show, style="Accent.TButton").grid(row=0, column=3, padx=5)
 
     def _add_table(self, parent, title: str, columns, side: str = "top") -> ttk.Treeview:
         """Başlıklı bir çerçeve içine tablo koyar; tabloyu döner (çerçeve ve başlık self.table_frames'te saklanır)."""
@@ -688,13 +684,13 @@ class StatsSection(AdminSection):
         # Grafik butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
         chart_row = ttk.Frame(revenue_frame)
         chart_row.pack(side="bottom", anchor="w", pady=(5, 0))
-        chart_button = ttk.Button(chart_row, text="Gelir Grafiğini Göster", style="Admin.TButton",
+        chart_button = ttk.Button(chart_row, text="Gelir Grafiğini Göster", style="Accent.TButton",
                                   command=self._show_chart)
         chart_button.pack(side="left")
         if not MATPLOTLIB_AVAILABLE:  # matplotlib opsiyoneldir; yoksa buton kapatılır.
             chart_button.configure(state="disabled")
             ttk.Label(chart_row, text="Grafik için matplotlib (Tk desteğiyle) gerekli; yüklü değil.",
-                      foreground="gray", font=SMALL_FONT).pack(side="left", padx=8)
+                      style="Muted.TLabel", font=SMALL_FONT).pack(side="left", padx=8)
         self.revenue_table = create_table(revenue_frame, REVENUE_COLUMNS, height=4, style="Admin.Treeview")
 
     def on_show(self) -> None:
@@ -772,7 +768,7 @@ class AdminPage(ttk.Frame):
         sidebar.pack_propagate(False)  # Genişlik içerikten bağımsız sabit kalsın.
         tk.Label(sidebar, text="Yönetici Paneli", font=HEADER_FONT, bg=SIDEBAR_BG, fg="white").pack(
             anchor="w", padx=16, pady=(20, 0))
-        tk.Label(sidebar, text="Mini Otel", font=SMALL_FONT, bg=SIDEBAR_BG, fg=MUTED_FG).pack(
+        tk.Label(sidebar, text="Mini Otel", font=SMALL_FONT, bg=SIDEBAR_BG, fg=SIDEBAR_MUTED).pack(
             anchor="w", padx=16, pady=(0, 16))
         # Çıkış butonu önce alta yerleştirilir ki menüden ayrı dursun.
         create_flat_button(sidebar, "Çıkış Yap", self.app.logout_admin, bg=DANGER, active_bg=DANGER_DARK).pack(
@@ -784,7 +780,7 @@ class AdminPage(ttk.Frame):
 
     def _build_sections(self) -> None:
         """SECTIONS listesindeki her bölümü sağdaki içerik alanında aynı hücreye yerleştirir."""
-        content = ttk.Frame(self)
+        content = ttk.Frame(self, style="Page.TFrame")
         content.grid(row=0, column=1, sticky="nsew")
         content.rowconfigure(0, weight=1)
         content.columnconfigure(0, weight=1)

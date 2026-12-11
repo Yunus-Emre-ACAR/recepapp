@@ -20,18 +20,20 @@ class CustomerPage(ttk.Frame):
 
     def __init__(self, parent, app) -> None:
         """Başlığı, sekmeleri ve ana sayfaya dönüş butonunu oluşturur."""
-        super().__init__(parent, padding=10)
+        super().__init__(parent, style="Page.TFrame")
         self.app = app
         self.last_search = None  # Son başarılı aramanın (giriş, çıkış, kişi sayısı) değerleri
         self.queried_id = None  # Son sorgulanan rezervasyonun numarası
 
-        ttk.Label(self, text="Müşteri Paneli", style="Title.TLabel").pack(pady=(0, 10))
-        # Buton önce alta yerleştirilir ki pencere küçülse de görünür kalsın.
-        ttk.Button(self, text="Ana Sayfaya Dön", command=self.go_home).pack(
-            side="bottom", pady=(10, 0)
-        )
+        # Üstte beyaz başlık şeridi: solda başlık, sağda ana sayfaya dönüş butonu.
+        header = ttk.Frame(self, padding=(20, 10))
+        header.pack(fill="x")
+        # Buton başlıktan önce sağa yerleştirilir ki pencere daralsa da görünür kalsın.
+        ttk.Button(header, text="Ana Sayfaya Dön", command=self.go_home).pack(side="right")
+        ttk.Label(header, text="Müşteri Paneli", style="Title.TLabel").pack(side="left")
+        ttk.Separator(self).pack(fill="x")
         self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True)
+        self.notebook.pack(fill="both", expand=True, padx=16, pady=(12, 16))
 
         self._build_rooms_tab()
         self._build_search_tab()
@@ -69,7 +71,7 @@ class CustomerPage(ttk.Frame):
     # ------------------------------------------------------------------
     def _add_tab(self, title: str) -> ttk.Frame:
         """Notebook'a yeni bir sekme ekler ve sekmenin çerçevesini döner."""
-        tab = ttk.Frame(self.notebook, padding=10)
+        tab = ttk.Frame(self.notebook, padding=14)
         self.notebook.add(tab, text=title)
         return tab
 
@@ -91,10 +93,12 @@ class CustomerPage(ttk.Frame):
         self.search_tip.set(ALL_ROOM_TYPES)
         self.search_min = add_form_row(form, 4, "Min. Fiyat:", "TL (opsiyonel)")
         self.search_max = add_form_row(form, 5, "Maks. Fiyat:", "TL (opsiyonel)")
-        ttk.Button(form, text="Ara", command=self._search_rooms).grid(row=6, column=1, sticky="w", padx=5, pady=5)
+        ttk.Button(form, text="Ara", style="Accent.TButton", command=self._search_rooms).grid(
+            row=6, column=1, sticky="w", padx=5, pady=5)
 
         # Seçim butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
-        ttk.Button(tab, text="Bu Odayı Seç", command=self._select_room).pack(side="bottom", pady=(5, 0))
+        ttk.Button(tab, text="Bu Odayı Seç", style="Accent.TButton", command=self._select_room).pack(
+            side="bottom", pady=(8, 0))
         self.result_table = create_table(tab, ROOM_COLUMNS)
         self.result_table.bind("<Double-1>", self._select_room)
 
@@ -122,7 +126,8 @@ class CustomerPage(ttk.Frame):
 
         buttons = ttk.Frame(form)
         buttons.grid(row=7, column=1, sticky="w", padx=5, pady=10)
-        ttk.Button(buttons, text="Rezervasyon Yap", command=self._make_reservation).pack(side="left")
+        ttk.Button(buttons, text="Rezervasyon Yap", style="Accent.TButton",
+                   command=self._make_reservation).pack(side="left")
         ttk.Button(buttons, text="Temizle", command=self._clear_booking_form).pack(side="left", padx=(5, 0))
 
     def _build_query_tab(self) -> None:
@@ -131,12 +136,14 @@ class CustomerPage(ttk.Frame):
         form = ttk.Frame(tab)
         form.pack(anchor="w")
         self.query_entry = add_form_row(form, 0, "Rezervasyon No:")
-        ttk.Button(form, text="Sorgula", command=self._query_reservation).grid(row=0, column=2, padx=5)
+        ttk.Button(form, text="Sorgula", style="Accent.TButton", command=self._query_reservation).grid(
+            row=0, column=2, padx=5)
 
         details, self.detail_vars = create_details_frame(tab)
         details.pack(anchor="w", fill="x", pady=10)
 
-        ttk.Button(tab, text="Rezervasyonu İptal Et", command=self._cancel_reservation).pack(anchor="w")
+        ttk.Button(tab, text="Rezervasyonu İptal Et", style="Danger.TButton",
+                   command=self._cancel_reservation).pack(anchor="w")
 
     # ------------------------------------------------------------------
     # Uygun oda arama

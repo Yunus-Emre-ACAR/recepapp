@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from gui.date_picker import add_calendar_button
+from gui.theme import ROW_ALT, SURFACE, ZEBRA_TAGS
 from models import STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED
 
 # Oda tablolarının sütunları: (anahtar, başlık, genişlik).
@@ -72,7 +73,7 @@ def add_form_row(parent, row: int, label: str, hint: str = "", widget_class=ttk.
     if calendar:
         add_calendar_button(parent, widget).grid(row=row, column=2, sticky="w", padx=5)
     if hint:
-        ttk.Label(parent, text=hint, foreground="gray").grid(row=row, column=3, sticky="w", padx=5)
+        ttk.Label(parent, text=hint, style="Muted.TLabel").grid(row=row, column=3, sticky="w", padx=5)
     return widget
 
 
@@ -95,6 +96,9 @@ def create_table(parent, columns, height: int = 10, style: str = "Treeview") -> 
     for key, title, width in columns:
         table.heading(key, text=title)
         table.column(key, width=width, anchor="center")
+    # Zebra görünüm: fill_table satırlara sırayla "even"/"odd" etiketi verir, renkleri burada atanır.
+    table.tag_configure(ZEBRA_TAGS[0], background=SURFACE)
+    table.tag_configure(ZEBRA_TAGS[1], background=ROW_ALT)
     scrollbar = ttk.Scrollbar(container, orient="vertical", command=table.yview)
     table.configure(yscrollcommand=scrollbar.set)
     table.pack(side="left", fill="both", expand=True)
@@ -103,10 +107,10 @@ def create_table(parent, columns, height: int = 10, style: str = "Treeview") -> 
 
 
 def fill_table(table: ttk.Treeview, rows) -> None:
-    """Tabloyu temizler ve (satır kimliği, değerler) demetlerini satır olarak ekler."""
+    """Tabloyu temizler ve (satır kimliği, değerler) demetlerini satır olarak ekler; satırlar sırayla renklenir."""
     table.delete(*table.get_children())
-    for iid, values in rows:
-        table.insert("", "end", iid=iid, values=values)
+    for index, (iid, values) in enumerate(rows):
+        table.insert("", "end", iid=iid, values=values, tags=(ZEBRA_TAGS[index % 2],))
 
 
 def fill_room_table(table: ttk.Treeview, rooms) -> None:
@@ -131,7 +135,8 @@ def create_details_frame(parent, text: str = "Rezervasyon Bilgileri"):
     frame = ttk.LabelFrame(parent, text=text, padding=10)
     detail_vars = {}
     for row, (key, title) in enumerate(DETAIL_FIELDS):
-        ttk.Label(frame, text=f"{title}:").grid(row=row, column=0, sticky="w", padx=5, pady=2)
+        ttk.Label(frame, text=f"{title}:", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", padx=5, pady=1)
         detail_vars[key] = tk.StringVar()
         ttk.Label(frame, textvariable=detail_vars[key]).grid(row=row, column=1, sticky="w", padx=5)
     return frame, detail_vars
