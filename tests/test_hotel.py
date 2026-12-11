@@ -420,6 +420,109 @@ class CustomerCountTests(HotelTestCase):
         self.assertEqual(self.hotel.customer_count(), 1)
 
 
+class TotalCustomerCountTests(HotelTestCase):
+    """Tüm zamanlarda rezervasyon oluşturmuş farklı müşteri sayısı."""
+
+    def test_empty_hotel_has_no_customers(self) -> None:
+        """Rezervasyon yoksa toplam müşteri 0'dır."""
+        self.assertEqual(self.hotel.total_customer_count(), 0)
+
+    def test_counts_all_phones_including_cancelled(self) -> None:
+        """Geçmiş, gelecek ve iptal edilen rezervasyonlar sayılır; aynı telefon bir kez sayılır."""
+        self._add_raw_reservation(101, -5, -2, telefon="05321234567")
+        self._add_raw_reservation(102, 5, 7, telefon="05321234567")  # aynı müşteri, ikinci rezervasyon
+        self._add_raw_reservation(201, 3, 4, telefon="05339876543", durum=STATUS_CANCELLED)
+        self._add_raw_reservation(101, 10, 12, telefon="05441112233")
+        self.assertEqual(self.hotel.total_customer_count(), 3)
+        # Bugün kimse konaklamıyor: iki kart farklı şeyleri sayar.
+        self.assertEqual(self.hotel.customer_count(), 0)
+
+    def test_summary_has_total_customers(self) -> None:
+        """get_summary hem bugünkü hem toplam müşteri sayısını içerir."""
+        self._add_raw_reservation(101, -1, 2, telefon="05321234567")
+        self._add_raw_reservation(102, 5, 7, telefon="05339876543")
+        ozet = self.hotel.get_summary(date.today())
+        self.assertEqual(ozet["musteri_sayisi"], 1)
+        self.assertEqual(ozet["toplam_musteri"], 2)
+
+
+class RoomDeletableTests(HotelTestCase):
+    """Silme onayı sorulmadan önce yapılan check_room_deletable kontrolü."""
+
+    def test_room_with_future_reservation_is_not_deletable(self) -> None:
+        """Gelecek rezervasyonu olan oda için hata verilir; kontrol odayı silmez."""
+        self._make_reservation(101, 10, 15)
+        with self.assertRaises(ValidationError):
+            self.hotel.check_room_deletable(101)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+    def test_room_with_ongoing_stay_is_not_deletable(self) -> None:
+        """Bugünü içeren konaklaması olan oda için hata verilir."""
+        self._add_raw_reservation(102, -1, 2)
+        with self.assertRaises(ValidationError):
+            self.hotel.check_room_deletable(102)
+
+    def test_room_with_finished_stay_is_deletable(self) -> None:
+        """Bitmiş rezervasyon engel değildir; kontrol odayı döner ama silmez, silme ayrıca yapılır."""
+        self._add_raw_reservation(101, -3, 0)
+        self.assertEqual(self.hotel.check_room_deletable("101").no, 101)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+        self.assertEqual(self.hotel.delete_room(101).no, 101)
+        self.assertEqual(self.hotel.total_rooms(), 2)
+
+    def test_missing_room_is_rejected(self) -> None:
+        """Olmayan oda veya geçersiz numara için hata verilir."""
+        for no in (999, "abc", ""):
+            with self.assertRaises(ValidationError):
+                self.hotel.check_room_deletable(no)
+
+    def test_delete_room_still_refuses_unfinished(self) -> None:
+        """delete_room aynı kuralı uygular: devam eden/gelecek rezervasyonlu oda silinmez."""
+        self._make_reservation(201, 3, 5)
+        with self.assertRaises(ValidationError):
+            self.hotel.delete_room(201)
+        self.assertEqual(self.hotel.total_rooms(), 3)
+
+
+class SearchTests(HotelTestCase):
+    """Rezervasyon/müşteri araması: kısa sayılar ve Türkçe karakter toleransı."""
+
+    def setUp(self) -> None:
+        """Telefonlarında 1 geçen iki rezervasyon ekler (id 1 -> oda 201, id 2 -> oda 101)."""
+        super().setUp()
+        self.yilmaz = self.hotel.create_reservation("Ali", "Yılmaz", "05321234567", 201, day(10), day(12), 1)
+        self.sahin = self.hotel.create_reservation("Ayşe", "Şahin", "05331112299", 101, day(10), day(12), 1)
+
+    def test_single_digit_matches_only_id_and_room(self) -> None:
+        """'1' telefonda alt metin olarak aranmaz; yalnızca 1 numaralı rezervasyon (ve oda) eşleşir."""
+        self.assertEqual(self.hotel.search_reservations("1"), [self.yilmaz])
+        self.assertEqual(self.hotel.search_reservations("2"), [self.sahin])
+
+    def test_two_digits_do_not_search_phone(self) -> None:
+        """İki rakamlı sorgu telefonda aranmaz; id/oda no ile tam eşleşme yoksa sonuç boştur."""
+        self.assertEqual(self.hotel.search_reservations("12"), [])
+        self.assertEqual(self.hotel.search_reservations("20"), [])  # oda 201 tam eşleşmez
+
+    def test_room_number_exact_match(self) -> None:
+        """Oda numarası tam eşleşir."""
+        self.assertEqual(self.hotel.search_reservations("201"), [self.yilmaz])
+        self.assertEqual(self.hotel.search_reservations("101"), [self.sahin])
+
+    def test_three_or_more_digits_search_phone(self) -> None:
+        """En az 3 rakamlı sorgu telefonun bir parçası olarak aranır; boşluklar yok sayılır."""
+        self.assertEqual(self.hotel.search_reservations("0532"), [self.yilmaz])
+        self.assertEqual(self.hotel.search_reservations("299"), [self.sahin])
+        self.assertEqual(self.hotel.search_reservations("053"), [self.yilmaz, self.sahin])
+        self.assertEqual(self.hotel.search_reservations("0533 111"), [self.sahin])
+
+    def test_turkish_letters_are_tolerated(self) -> None:
+        """'yilmaz' -> Yılmaz, 'sahin'/'SAHİN'/'SAHIN' -> Şahin; Türkçe yazım da çalışmaya devam eder."""
+        for sorgu in ("yilmaz", "YILMAZ", "Yılmaz", "ali yilmaz"):
+            self.assertEqual(self.hotel.search_reservations(sorgu), [self.yilmaz], sorgu)
+        for sorgu in ("sahin", "SAHİN", "SAHIN", "Şahin", "ŞAHİN", "ayse"):
+            self.assertEqual(self.hotel.search_reservations(sorgu), [self.sahin], sorgu)
+
+
 class DerivedStatusTests(HotelTestCase):
     """Aktif / tamamlandı / iptal durumunun tarihten türetilmesini test eder."""
 

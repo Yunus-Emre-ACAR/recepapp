@@ -64,8 +64,9 @@ class App(tk.Tk):
         return True
 
     def logout_admin(self) -> None:
-        """Yönetici oturumunu kapatır, giriş formunu temizler ve ana ekrana döner."""
+        """Yönetici oturumunu kapatır; paneli (arama, form, grafik penceresi) ve giriş formunu temizleyip ana ekrana döner."""
         self.admin_logged_in = False
+        self.frames["admin"].reset()
         self.frames["admin_login"].clear()
         self.show_frame("home")
 

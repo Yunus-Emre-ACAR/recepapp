@@ -108,7 +108,7 @@ class AdminLoginPage(ttk.Frame):
 
         create_flat_button(card, "Giriş Yap", self.login, bg=ACCENT, active_bg=ACCENT_DARK).grid(
             row=4, column=0, columnspan=2, sticky="ew", pady=(20, 6))
-        create_flat_button(card, "Ana Sayfaya Dön", lambda: app.show_frame("home"),
+        create_flat_button(card, "Ana Sayfaya Dön", self._back_home,
                            bg=SIDEBAR_HOVER, active_bg=LOGIN_BG).grid(row=5, column=0, columnspan=2, sticky="ew")
 
     def _add_field(self, card, row: int, label: str, show: str = "") -> ttk.Entry:
@@ -130,9 +130,14 @@ class AdminLoginPage(ttk.Frame):
             self.password_entry.focus_set()
 
     def clear(self) -> None:
-        """Kullanıcı adı ve şifre kutularını boşaltır (oturum kapatılınca çağrılır)."""
+        """Kullanıcı adı ve şifre kutularını boşaltır (oturum kapatılınca ve ana sayfaya dönülünce çağrılır)."""
         self.username_entry.delete(0, "end")
         self.password_entry.delete(0, "end")
+
+    def _back_home(self) -> None:
+        """Yazılmış kullanıcı adı/şifreyi temizleyip ana sayfaya döner (bilgiler ekranda kalmasın)."""
+        self.clear()
+        self.app.show_frame("home")
 
 
 # ----------------------------------------------------------------------
@@ -155,6 +160,10 @@ class AdminSection(ttk.Frame):
         """Bölüm her açıldığında çağrılır; verisi olan bölümler bunu ezip tazeler."""
         pass
 
+    def reset(self) -> None:
+        """Oturum kapatılınca çağrılır; girilmiş arama/form/tarih bilgisi olan bölümler bunu ezip temizler."""
+        pass
+
 
 # Özet kartları: (get_summary anahtarı, başlık, biçimlendirme fonksiyonu, alt not).
 SUMMARY_CARDS = (
@@ -162,17 +171,18 @@ SUMMARY_CARDS = (
     ("dolu_oda", "Bugün Dolu Oda", str, ""),
     ("bos_oda", "Bugün Boş Oda", str, ""),
     ("aktif_rezervasyon", "Aktif Rezervasyon", str, "Devam eden ve gelecekteki"),
-    ("musteri_sayisi", "Otelde Konaklayan Müşteri", str, "Bugün otelde kalan farklı müşteri"),
+    ("musteri_sayisi", "Otelde Konaklayan (Bugün)", str, "Bugün otelde kalan farklı müşteri"),
+    ("toplam_musteri", "Toplam Müşteri", str, "Tüm zamanlar, farklı telefon (iptaller dahil)"),
     ("toplam_gelir", "Toplam Gelir", format_price, "İptaller hariç"),
 )
 CARD_COLUMNS = 2  # Dar pencerede (800 px) de büyük değerler kesilmesin diye iki sütun
 
 
-def create_card(parent, row: int, column: int, label: str, note: str = "") -> tk.StringVar:
+def create_card(parent, row: int, column: int, label: str, note: str = "", columnspan: int = 1) -> tk.StringVar:
     """Başlık, büyük değer ve küçük nottan oluşan bir kart ekler; değerin StringVar'ını döner."""
     card = tk.Frame(parent, bg=CARD_BG, highlightbackground=CARD_BORDER, highlightthickness=1,
                     padx=14, pady=12)
-    card.grid(row=row, column=column, sticky="nsew", padx=6, pady=6)
+    card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew", padx=6, pady=6)
     value = tk.StringVar()
     tk.Label(card, text=label, bg=CARD_BG, fg=MUTED_FG, font=BOLD_FONT).pack(anchor="w")
     tk.Label(card, textvariable=value, bg=CARD_BG, fg=SIDEBAR_BG, font=CARD_VALUE_FONT).pack(
@@ -206,7 +216,10 @@ class SummarySection(AdminSection):
         self.card_vars = {}
         for index, (key, label, _, note) in enumerate(SUMMARY_CARDS):
             row, column = divmod(index, CARD_COLUMNS)
-            self.card_vars[key] = create_card(cards, row, column, label, note)
+            # Kart sayısı tekse son kart (Toplam Gelir) satırda yalnız kalır; boşluk olmasın diye tüm satırı kaplar.
+            is_last = index == len(SUMMARY_CARDS) - 1
+            span = CARD_COLUMNS - column if is_last else 1
+            self.card_vars[key] = create_card(cards, row, column, label, note, columnspan=span)
         for column in range(CARD_COLUMNS):
             cards.columnconfigure(column, weight=1, uniform="card")
 
@@ -288,6 +301,10 @@ class RoomSection(AdminSection):
         # Güncellemede oda numarası değişmez.
         self.form["no"].configure(state="readonly")
 
+    def reset(self) -> None:
+        """Oturum kapatılınca oda formunu ve tablo seçimini temizler."""
+        self._clear_form()
+
     def _add_room(self) -> None:
         """Formdaki bilgilerle yeni oda ekler (aynı numara varsa Hotel reddeder)."""
         room = self.app.run_safely(self.app.hotel.add_room, *self._form_values())
@@ -307,9 +324,12 @@ class RoomSection(AdminSection):
         self.on_show()
 
     def _delete_room(self) -> None:
-        """Onay alarak seçili odayı siler; devam eden/gelecek rezervasyonu varsa Hotel'in uyarısı gösterilir."""
+        """Seçili odayı siler: önce Hotel silinebilir mi diye bakar (değilse sebebi gösterilir), sonra onay alır."""
         no = self._selected_room_no()
         if no is None:
+            return
+        # Silinemeyecek oda için önce "silinsin mi?" sorup sonra "silinemez" dememek için kontrol önce yapılır.
+        if self.app.run_safely(self.app.hotel.check_room_deletable, no) is None:
             return
         if not messagebox.askyesno("Silme Onayı", f"{no} numaralı oda silinsin mi?", parent=self):
             return
@@ -373,12 +393,16 @@ class SearchableSection(AdminSection):
         if reservations is not None and not reservations:  # Arama başarılı ama sonuç boş
             messagebox.showinfo("Sonuç", "Aramaya uygun rezervasyon bulunamadı.", parent=self)
 
-    def _show_all(self) -> None:
-        """Arama kutusunu boşaltıp tüm rezervasyonları gösterir."""
+    def reset(self) -> None:
+        """Arama kutusunu, son arama metnini ve seçimi/formu temizler (tablo bir sonraki açılışta tazelenir)."""
         set_entry(self.search_entry, "")
         self.query = ""
-        self._refresh_table()
         self._clear_form()
+
+    def _show_all(self) -> None:
+        """Aramayı temizleyip tüm rezervasyonları gösterir."""
+        self.reset()
+        self._refresh_table()
 
 
 class ReservationSection(SearchableSection):
@@ -586,6 +610,10 @@ class OccupancySection(AdminSection):
             set_entry(self.date_entry, date_to_str(date.today()))
         self._show()
 
+    def reset(self) -> None:
+        """Tarih kutusunu boşaltır; bir sonraki açılışta on_show tarihi yeniden bugüne ayarlar."""
+        set_entry(self.date_entry, "")
+
     def _show(self, event=None) -> None:
         """Tarihi Hotel'e doğrulatır (hatalıysa tek mesaj), sonra etiketi ve tabloları doldurur."""
         day = self.date_entry.get()
@@ -642,6 +670,7 @@ class StatsSection(AdminSection):
     def __init__(self, parent, app, title: str) -> None:
         """Kartları ve gelir tablosunu kurar."""
         super().__init__(parent, app, title)
+        self.chart_window = None  # Açık gelir grafiği penceresi (aynı anda en fazla bir tane)
         cards = ttk.Frame(self.body)
         cards.pack(fill="x")
         self.total_var = create_card(cards, 0, 0, "Toplam Rezervasyon", "Aktif + tamamlanan + iptal")
@@ -687,12 +716,24 @@ class StatsSection(AdminSection):
             ])
 
     def _show_chart(self) -> None:
-        """Oda tipine göre geliri Hotel'den alıp çubuk grafik penceresinde gösterir."""
+        """Oda tipine göre geliri Hotel'den alıp grafik penceresinde gösterir; açık eski pencere önce kapatılır."""
         revenue = self.app.run_safely(self.app.hotel.revenue_by_room_type)
         if revenue is None:
             return
+        # Eski pencere yeniden çizilmek yerine kapatılıp yenisi açılır: hem tek pencere kalır hem veri günceldir.
+        self.close_chart()
         labels = [_type_label(tip) for tip in revenue]
-        self.app.run_safely(show_revenue_chart, self, labels, list(revenue.values()))
+        self.chart_window = self.app.run_safely(show_revenue_chart, self, labels, list(revenue.values()))
+
+    def close_chart(self) -> None:
+        """Açık gelir grafiği penceresi varsa kapatır (kullanıcı pencereyi kendisi kapatmış olabilir)."""
+        if self.chart_window is not None and self.chart_window.winfo_exists():
+            self.chart_window.destroy()
+        self.chart_window = None
+
+    def reset(self) -> None:
+        """Oturum kapatılınca açık grafik penceresini kapatır."""
+        self.close_chart()
 
 
 # Panel bölümleri: (ad, menü başlığı, sınıf). Yeni bölüm eklemek için buraya bir satır yeterli.
@@ -755,6 +796,11 @@ class AdminPage(ttk.Frame):
     def on_show(self) -> None:
         """Panel her açıldığında (girişten sonra) Özet bölümünü gösterir."""
         self.show_section("summary")
+
+    def reset(self) -> None:
+        """Oturum kapatılınca tüm bölümlerin arama/form/tarih bilgisini ve açık grafik penceresini temizler."""
+        for section in self.sections.values():
+            section.reset()
 
     def show_section(self, name: str) -> None:
         """Bölümün verisini tazeler, öne çıkarır ve menüdeki butonunu vurgular."""
