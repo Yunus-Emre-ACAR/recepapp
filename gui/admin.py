@@ -19,6 +19,7 @@ from gui.theme import (
     DANGER,
     DANGER_DARK,
     HEADER_FONT,
+    HEADING_BG,
     LIGHT_FG,
     LOGIN_BG,
     MENU_FONT,
@@ -40,11 +41,14 @@ from gui.widgets import (
     format_percent,
     format_price,
     set_entry,
+    room_type_text,
     selected_row_id,
+    set_enabled,
     show_details,
+    status_tag,
     status_text,
 )
-from models import ROOM_TYPES, date_to_str
+from models import ROOM_TYPES, STATUS_ACTIVE, STATUS_CANCELLED, date_to_str
 
 # Renkler ve yazı tipleri gui/theme.py'den gelir (tek kaynak). Yönetici paneli koyu yan menü ve
 # mavi başlık şeridiyle müşteri panelinden ayrı görünür; butonlar, tablolar ve giriş kutuları ortaktır.
@@ -61,6 +65,9 @@ def configure_admin_styles() -> None:
     style.configure("Admin.Treeview.Heading", background=SIDEBAR_BG, foreground="white",
                     bordercolor=SIDEBAR_BG, lightcolor=SIDEBAR_BG, darkcolor=SIDEBAR_BG)
     style.map("Admin.Treeview.Heading", background=[("active", SIDEBAR_HOVER)])
+    # Doluluk çubuğu: ince, mavi dolgulu, açık gri oluklu.
+    style.configure("Admin.Horizontal.TProgressbar", background=ACCENT, troughcolor=HEADING_BG,
+                    bordercolor=BORDER, lightcolor=ACCENT, darkcolor=ACCENT, thickness=14)
 
 
 def create_flat_button(parent, text: str, command, bg: str = SIDEBAR_BG,
@@ -73,12 +80,17 @@ def create_flat_button(parent, text: str, command, bg: str = SIDEBAR_BG,
     )
 
 
-def add_button_row(parent, buttons) -> ttk.Frame:
-    """(metin, komut, stil) demetlerinden yan yana butonlar içeren bir çerçeve oluşturur (yerleşimi çağıran yapar)."""
+def add_button_row(parent, buttons) -> tuple:
+    """(metin, komut, stil) demetlerinden yan yana butonlar içeren çerçeve oluşturur.
+
+    (çerçeve, {metin: buton}) döner; yerleşimi çağıran yapar, sözlük buton durumlarını değiştirmek içindir.
+    """
     row = ttk.Frame(parent)
+    created = {}
     for text, command, style in buttons:
-        ttk.Button(row, text=text, command=command, style=style).pack(side="left", padx=(0, 5))
-    return row
+        created[text] = ttk.Button(row, text=text, command=command, style=style)
+        created[text].pack(side="left", padx=(0, 5))
+    return row, created
 
 
 # ----------------------------------------------------------------------
@@ -252,13 +264,14 @@ class RoomSection(AdminSection):
             "kapasite": add_form_row(form, 2, "Kapasite:", "kişi"),
             "fiyat": add_form_row(form, 3, "Gecelik Fiyat:", "TL"),
         }
-        self.form["tip"].configure(values=ROOM_TYPES, state="readonly")
-        add_button_row(form, (
+        self.form["tip"].configure(values=[room_type_text(tip) for tip in ROOM_TYPES], state="readonly")
+        row, self.buttons = add_button_row(form, (
             ("Ekle", self._add_room, "Accent.TButton"),
             ("Güncelle", self._update_room, "Accent.TButton"),
             ("Sil", self._delete_room, "Danger.TButton"),
             ("Temizle", self._clear_form, "TButton"),
-        )).grid(row=4, column=0, columnspan=4, sticky="w", padx=5, pady=(8, 4))
+        ))
+        row.grid(row=4, column=0, columnspan=4, sticky="w", padx=5, pady=(8, 4))
 
     def on_show(self) -> None:
         """Oda tablosunu Hotel'den tazeler ve formu boşaltır."""
@@ -272,11 +285,17 @@ class RoomSection(AdminSection):
         return [widget.get() for widget in self.form.values()]
 
     def _clear_form(self) -> None:
-        """Formu boşaltır, Oda No'yu yeniden yazılabilir yapar ve tablo seçimini kaldırır."""
+        """Formu boşaltır, Oda No'yu yeniden yazılabilir yapar, seçimi kaldırır; Güncelle ve Sil kapanır."""
         for widget in self.form.values():
             set_entry(widget, "")
         self.form["no"].configure(state="normal")
         self.table.selection_remove(*self.table.selection())
+        self._set_selection_buttons(False)
+
+    def _set_selection_buttons(self, enabled: bool) -> None:
+        """Yalnızca seçili oda üzerinde çalışan Güncelle ve Sil butonlarını açar ya da kapatır."""
+        set_enabled(self.buttons["Güncelle"], enabled)
+        set_enabled(self.buttons["Sil"], enabled)
 
     def _selected_room_no(self):
         """Tabloda seçili odanın numarasını döner; seçim yoksa uyarı gösterip None döner."""
@@ -291,11 +310,12 @@ class RoomSection(AdminSection):
         if room is None:
             return
         set_entry(self.form["no"], room.no)
-        set_entry(self.form["tip"], room.tip)
+        set_entry(self.form["tip"], room_type_text(room.tip))
         set_entry(self.form["kapasite"], room.kapasite)
         set_entry(self.form["fiyat"], room.gecelik_fiyat)
         # Güncellemede oda numarası değişmez.
         self.form["no"].configure(state="readonly")
+        self._set_selection_buttons(True)
 
     def reset(self) -> None:
         """Oturum kapatılınca oda formunu ve tablo seçimini temizler."""
@@ -369,12 +389,13 @@ class SearchableSection(AdminSection):
         fill_table(self.table, [self._table_row(rez) for rez in reservations])
         return reservations
 
-    def _status_text(self, rez) -> str:
-        """Rezervasyonun Hotel'den alınan türetilmiş durumunu (Aktif/Tamamlandı/İptal) ekran metnine çevirir."""
-        return status_text(self.app.hotel.reservation_status(rez))
+    def _status_and_tag(self, rez) -> tuple:
+        """Hotel'den türetilmiş durumu bir kez alıp (ekran metni, tablo etiketi) döner."""
+        status = self.app.hotel.reservation_status(rez)
+        return status_text(status), status_tag(status)
 
     def _table_row(self, rez):
-        """Rezervasyonu tablo satırına (satır kimliği, değerler) çevirir; alt sınıf yazar."""
+        """Rezervasyonu tablo satırına (satır kimliği, değerler, durum etiketi) çevirir; alt sınıf yazar."""
         raise NotImplementedError
 
     def _clear_form(self) -> None:
@@ -433,10 +454,11 @@ class ReservationSection(SearchableSection):
         }
         for entry in self.form.values():
             entry.configure(width=EDIT_ENTRY_WIDTH)
-        add_button_row(form, (
+        row, self.buttons = add_button_row(form, (
             ("Güncelle", self._update_reservation, "Accent.TButton"),
             ("İptal Et", self._cancel_reservation, "Danger.TButton"),
-        )).grid(row=7, column=0, columnspan=3, sticky="w", padx=5, pady=(6, 2))
+        ))
+        row.grid(row=7, column=0, columnspan=3, sticky="w", padx=5, pady=(6, 2))
 
         details, self.detail_vars = create_details_frame(area)
         details.configure(padding=(10, 2))
@@ -451,19 +473,29 @@ class ReservationSection(SearchableSection):
         self._clear_form()
 
     def _table_row(self, rez):
-        """Rezervasyonu tablo satırına (satır kimliği, gösterilecek değerler) çevirir."""
+        """Rezervasyonu tablo satırına (satır kimliği, gösterilecek değerler, durum etiketi) çevirir."""
+        text, tag = self._status_and_tag(rez)
         values = (
             rez.id, f"{rez.ad} {rez.soyad}", rez.oda_no, date_to_str(rez.giris), date_to_str(rez.cikis),
-            rez.kisi_sayisi, format_price(rez.toplam_ucret), self._status_text(rez),
+            rez.kisi_sayisi, format_price(rez.toplam_ucret), text,
         )
-        return str(rez.id), values
+        return str(rez.id), values, tag
 
     def _clear_form(self) -> None:
-        """Tablo seçimini, düzenleme formunu ve bilgi kutusunu temizler."""
+        """Tablo seçimini, düzenleme formunu ve bilgi kutusunu temizler; butonlar kapanır."""
         self.table.selection_remove(*self.table.selection())
         for entry in self.form.values():
             set_entry(entry, "")
         show_details(self.detail_vars, None)
+        self._set_buttons(None)
+
+    def _set_buttons(self, status) -> None:
+        """Düğme durumlarını rezervasyon durumuna göre ayarlar (None: seçim yok, ikisi de kapalı).
+
+        Güncelle iptal edilmişte, İptal Et ise yalnızca aktifte açıktır (Hotel kurallarıyla aynı).
+        """
+        set_enabled(self.buttons["Güncelle"], status is not None and status != STATUS_CANCELLED)
+        set_enabled(self.buttons["İptal Et"], status == STATUS_ACTIVE)
 
     def _selected_id(self):
         """Tabloda seçili rezervasyonun numarasını döner; seçim yoksa uyarı gösterip None döner."""
@@ -480,6 +512,7 @@ class ReservationSection(SearchableSection):
             return
         for key, entry in self.form.items():
             set_entry(entry, details[key])
+        self._set_buttons(details["durum"])
 
     def _reload_and_select(self, rez_id: int) -> None:
         """Tabloyu son aramayla tazeler; rezervasyon listede hâlâ varsa yeniden seçer (seçim formu ve detayı tazeler)."""
@@ -549,11 +582,12 @@ class CustomerSection(SearchableSection):
 
     def _table_row(self, rez):
         """Rezervasyonu müşteri tablosu satırına çevirir."""
+        text, tag = self._status_and_tag(rez)
         values = (
             rez.ad, rez.soyad, rez.telefon, rez.id, rez.oda_no,
-            date_to_str(rez.giris), date_to_str(rez.cikis), self._status_text(rez),
+            date_to_str(rez.giris), date_to_str(rez.cikis), text,
         )
-        return str(rez.id), values
+        return str(rez.id), values, tag
 
 
 # Doluluk tablolarının sütunları: (anahtar, başlık, genişlik).
@@ -578,6 +612,9 @@ class OccupancySection(AdminSection):
         self.summary_var = tk.StringVar()
         self.table_frames = {}  # tablo -> (çerçeve, tarihsiz başlık)
         ttk.Label(self.body, textvariable=self.summary_var, font=HEADER_FONT).pack(anchor="w", pady=(8, 0))
+        self.occupancy_bar = ttk.Progressbar(self.body, orient="horizontal", maximum=100,
+                                             style="Admin.Horizontal.TProgressbar")
+        self.occupancy_bar.pack(fill="x", pady=(4, 0))
         rooms_row = ttk.Frame(self.body)
         rooms_row.pack(fill="both", expand=True)
         self.occupied_table = self._add_table(rooms_row, "Dolu Odalar", OCCUPANCY_ROOM_COLUMNS, side="left")
@@ -620,6 +657,7 @@ class OccupancySection(AdminSection):
             f"Doluluk Oranı: {format_percent(summary['doluluk_orani'])}  "
             f"({summary['dolu_oda']} / {summary['toplam_oda']} oda dolu)"
         )
+        self.occupancy_bar.configure(value=summary["doluluk_orani"])
         self._fill_room_table(self.occupied_table, self.app.hotel.occupied_rooms_on, day)
         self._fill_room_table(self.empty_table, self.app.hotel.empty_rooms_on, day)
         guests = self.app.run_safely(self.app.hotel.guests_on, day)
@@ -633,7 +671,7 @@ class OccupancySection(AdminSection):
         if rooms is None:
             return
         self._set_title(table, day)
-        fill_table(table, [(str(room.no), (room.no, room.tip.capitalize())) for room in rooms])
+        fill_table(table, [(str(room.no), (room.no, room_type_text(room.tip))) for room in rooms])
 
     def _set_title(self, table, day: str) -> None:
         """Tablonun çerçeve başlığına seçilen tarihi ekler."""
@@ -657,7 +695,7 @@ DELETED_ROOM_TEXT = "Silinmiş oda"  # revenue_by_room_type'ın "-" anahtarını
 
 def _type_label(tip: str) -> str:
     """Gelir anahtarını ekran etiketine çevirir: '-' silinmiş odadır, diğerleri baş harfi büyük yazılır."""
-    return DELETED_ROOM_TEXT if tip == "-" else tip.capitalize()
+    return DELETED_ROOM_TEXT if tip == "-" else room_type_text(tip)
 
 
 class StatsSection(AdminSection):
@@ -703,7 +741,7 @@ class StatsSection(AdminSection):
             self.cancelled_var.set(str(summary["iptal_rezervasyon"]))
             self.revenue_var.set(format_price(summary["toplam_gelir"]))
         popular = self.app.run_safely(self.app.hotel.most_popular_room_type)
-        self.popular_var.set(popular.capitalize() if popular else "-")
+        self.popular_var.set(room_type_text(popular) if popular else "-")
         revenue = self.app.run_safely(self.app.hotel.revenue_by_room_type)
         if revenue is not None:
             fill_table(self.revenue_table, [

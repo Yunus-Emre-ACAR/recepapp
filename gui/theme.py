@@ -29,6 +29,8 @@ DANGER = "#c0392b"  # Sil, İptal Et ve Çıkış Yap
 DANGER_DARK = "#a93226"
 DANGER_PRESSED = "#922b21"
 DISABLED_BG = "#c9cfdb"  # Devre dışı birincil buton
+SUCCESS = "#1e8449"  # Aktif rezervasyon durumu (yeşil)
+CANCELLED_FG = "#d98880"  # İptal edilen satırların soluk kırmızı yazısı
 
 # Yönetici paneline özel koyu renkler (müşteri panelinden ayrı görünüm için).
 SIDEBAR_BG = TEXT  # Yan menü ve giriş kartı (lacivert)
@@ -157,6 +159,7 @@ def _configure_containers(style) -> None:
     style.configure("TLabel", background=SURFACE, foreground=TEXT)
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("Title.TLabel", font=TITLE_FONT)
+    style.configure("Value.TLabel", font=BOLD_FONT, foreground=TEXT)  # Bilgi kutusu değerleri
     style.configure("TSeparator", background=BORDER)
     style.configure("TLabelframe", background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE,
                     darkcolor=SURFACE, relief="solid", borderwidth=1)

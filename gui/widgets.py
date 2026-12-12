@@ -7,7 +7,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from gui.date_picker import add_calendar_button
-from gui.theme import ROW_ALT, SURFACE, ZEBRA_TAGS
+from gui.theme import (CANCELLED_FG, DANGER, MUTED, ROW_ALT, SUCCESS, SURFACE,
+                       TEXT, ZEBRA_TAGS)
 from models import STATUS_ACTIVE, STATUS_CANCELLED, STATUS_COMPLETED
 
 # Oda tablolarının sütunları: (anahtar, başlık, genişlik).
@@ -41,6 +42,19 @@ STATUS_TEXTS = {
     STATUS_CANCELLED: "İptal Edildi",
 }
 
+# Durum değerinin bilgi kutusundaki rengi.
+STATUS_COLORS = {STATUS_ACTIVE: SUCCESS, STATUS_CANCELLED: DANGER, STATUS_COMPLETED: MUTED}
+
+# Tabloda durum satırlarına verilen etiketler (renkleri create_table'da tanımlanır).
+STATUS_TAGS = {
+    STATUS_ACTIVE: "status_active",
+    STATUS_COMPLETED: "status_completed",
+    STATUS_CANCELLED: "status_cancelled",
+}
+
+# Sağa hizalanan (sayısal) tablo sütunlarının anahtarları.
+RIGHT_ALIGNED_COLUMNS = {"kapasite", "fiyat", "ucret", "kisi", "toplam", "gelir"}
+
 DATE_HINT = "GG.AA.YYYY"
 
 
@@ -54,6 +68,13 @@ def format_price(value: float) -> str:
     return _to_turkish_number(f"{value:,.2f}") + " TL"
 
 
+def format_price_short(value: float) -> str:
+    """Fiyatı kısa gösterir: tam sayıysa ondalıksız ('1.600 TL'), değilse format_price gibi."""
+    if float(value).is_integer():
+        return _to_turkish_number(f"{value:,.0f}") + " TL"
+    return format_price(value)
+
+
 def format_percent(value: float) -> str:
     """Yüzdeyi Türkçe biçimde metne çevirir (ör. 75.0 -> '%75,0')."""
     return "%" + _to_turkish_number(f"{value:,.1f}")
@@ -62,6 +83,21 @@ def format_percent(value: float) -> str:
 def status_text(durum: str) -> str:
     """Rezervasyon durumunu okunaklı metne çevirir; bilinmeyen durum olduğu gibi döner."""
     return STATUS_TEXTS.get(durum, durum)
+
+
+def room_type_text(tip: str) -> str:
+    """Oda tipini ekranda gösterilecek biçime çevirir ('çift' -> 'Çift'); veri değişmez."""
+    return tip.capitalize()
+
+
+def status_tag(durum: str) -> str:
+    """Durumun tablo etiketini döner; bilinmeyen durumda aktif etiketi (normal görünüm) döner."""
+    return STATUS_TAGS.get(durum, STATUS_TAGS[STATUS_ACTIVE])
+
+
+def set_enabled(widget, enabled: bool) -> None:
+    """Butonu (veya giriş kutusunu) etkinleştirir ya da devre dışı bırakır."""
+    widget.configure(state="normal" if enabled else "disabled")
 
 
 def add_form_row(parent, row: int, label: str, hint: str = "", widget_class=ttk.Entry,
@@ -86,19 +122,30 @@ def set_entry(entry, value) -> None:
     entry.configure(state=old_state)
 
 
-def create_table(parent, columns, height: int = 10, style: str = "Treeview") -> ttk.Treeview:
-    """Verilen (anahtar, başlık, genişlik) sütunlarıyla tablo ve dikey kaydırma çubuğu oluşturup tabloyu döner."""
+def create_table(parent, columns, height: int = 10, style: str = "Treeview",
+                 empty_text: str = "Kayıt bulunamadı") -> ttk.Treeview:
+    """Verilen (anahtar, başlık, genişlik) sütunlarıyla tablo ve dikey kaydırma çubuğu oluşturup tabloyu döner.
+
+    Sayısal sütunlar sağa hizalanır; tablo boşken ortada empty_text gösterilir (table.empty_label).
+    """
     container = ttk.Frame(parent)
     container.pack(fill="both", expand=True, pady=(10, 0))
     keys = [key for key, _, _ in columns]
     table = ttk.Treeview(container, columns=keys, show="headings", height=height,
                          selectmode="browse", style=style)
     for key, title, width in columns:
-        table.heading(key, text=title)
-        table.column(key, width=width, anchor="center")
+        anchor = "e" if key in RIGHT_ALIGNED_COLUMNS else "center"
+        table.heading(key, text=title, anchor=anchor)
+        table.column(key, width=width, anchor=anchor)
     # Zebra görünüm: fill_table satırlara sırayla "even"/"odd" etiketi verir, renkleri burada atanır.
     table.tag_configure(ZEBRA_TAGS[0], background=SURFACE)
     table.tag_configure(ZEBRA_TAGS[1], background=ROW_ALT)
+    # Durum etiketleri yalnızca yazı rengini değiştirir; zemin zebra renginde kalır.
+    table.tag_configure(STATUS_TAGS[STATUS_COMPLETED], foreground=MUTED)
+    table.tag_configure(STATUS_TAGS[STATUS_CANCELLED], foreground=CANCELLED_FG)
+    # Boş tablo mesajı tablonun üstünde durur (alt yarıya yakın: başlık satırını kapatmaz).
+    table.empty_label = ttk.Label(table, text=empty_text, style="Muted.TLabel")
+    table.empty_label.place(relx=0.5, rely=0.5, anchor="center")
     scrollbar = ttk.Scrollbar(container, orient="vertical", command=table.yview)
     table.configure(yscrollcommand=scrollbar.set)
     table.pack(side="left", fill="both", expand=True)
@@ -106,19 +153,34 @@ def create_table(parent, columns, height: int = 10, style: str = "Treeview") -> 
     return table
 
 
+def set_empty_text(table: ttk.Treeview, text: str) -> None:
+    """Tablo boşken gösterilen mesajı değiştirir."""
+    table.empty_label.configure(text=text)
+
+
 def fill_table(table: ttk.Treeview, rows) -> None:
-    """Tabloyu temizler ve (satır kimliği, değerler) demetlerini satır olarak ekler; satırlar sırayla renklenir."""
+    """Tabloyu temizler; (iid, değerler) veya (iid, değerler, ek_etiket) satırlarını ekler.
+
+    Satırlar sırayla zebra renklenir; satır yoksa "boş tablo" mesajı gösterilir.
+    """
     table.delete(*table.get_children())
-    for index, (iid, values) in enumerate(rows):
-        table.insert("", "end", iid=iid, values=values, tags=(ZEBRA_TAGS[index % 2],))
+    for index, (iid, values, *extra_tag) in enumerate(rows):
+        table.insert("", "end", iid=iid, values=values,
+                     tags=(ZEBRA_TAGS[index % 2], *extra_tag))
+    if table.get_children():
+        table.empty_label.place_forget()
+    else:
+        table.empty_label.place(relx=0.5, rely=0.5, anchor="center")
+
+
+def room_values(room) -> tuple:
+    """Odanın tablo değerlerini döner: no, tip (büyük harfli), kapasite, gecelik fiyat."""
+    return room.no, room_type_text(room.tip), room.kapasite, format_price(room.gecelik_fiyat)
 
 
 def fill_room_table(table: ttk.Treeview, rooms) -> None:
     """Tabloyu temizler ve verilen odaları ekler (satır kimliği oda numarasıdır)."""
-    fill_table(table, [
-        (str(room.no), (room.no, room.tip, room.kapasite, format_price(room.gecelik_fiyat)))
-        for room in rooms
-    ])
+    fill_table(table, [(str(room.no), room_values(room)) for room in rooms])
 
 
 def selected_row_id(table: ttk.Treeview, parent, message: str) -> str | None:
@@ -138,8 +200,18 @@ def create_details_frame(parent, text: str = "Rezervasyon Bilgileri"):
         ttk.Label(frame, text=f"{title}:", style="Muted.TLabel").grid(
             row=row, column=0, sticky="w", padx=5, pady=1)
         detail_vars[key] = tk.StringVar()
-        ttk.Label(frame, textvariable=detail_vars[key]).grid(row=row, column=1, sticky="w", padx=5)
+        value_label = ttk.Label(frame, textvariable=detail_vars[key], style="Value.TLabel")
+        value_label.grid(row=row, column=1, sticky="w", padx=5)
+        if key == "durum":
+            _color_status_on_change(detail_vars[key], value_label)
     return frame, detail_vars
+
+
+def _color_status_on_change(var: tk.StringVar, label) -> None:
+    """Durum metni değiştikçe etiketin rengini günceller (Aktif yeşil, İptal kırmızı, Tamamlandı gri)."""
+    colors_by_text = {STATUS_TEXTS[durum]: color for durum, color in STATUS_COLORS.items()}
+    var.trace_add("write", lambda *_: label.configure(
+        foreground=colors_by_text.get(var.get(), TEXT)))
 
 
 def format_details(details: dict) -> dict:
@@ -152,6 +224,7 @@ def format_details(details: dict) -> dict:
         "ad_soyad": f"{details['ad']} {details['soyad']}",
         "gecelik_fiyat": format_price(details["gecelik_fiyat"]),
         "toplam_ucret": total,
+        "oda_tipi": room_type_text(details["oda_tipi"]),
         "durum": status_text(details["durum"]),
     }
 
