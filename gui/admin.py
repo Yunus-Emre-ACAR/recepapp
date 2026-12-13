@@ -9,7 +9,7 @@ import tkinter as tk
 from datetime import date
 from tkinter import messagebox, ttk
 
-from gui.charts import MATPLOTLIB_AVAILABLE, show_revenue_chart
+from gui.charts import show_revenue_chart
 from gui.theme import (
     ACCENT,
     ACCENT_DARK,
@@ -720,15 +720,8 @@ class StatsSection(AdminSection):
         revenue_frame = ttk.LabelFrame(self.body, text="Oda Tipine Göre Gelir", padding=(5, 0, 5, 5))
         revenue_frame.pack(fill="both", expand=True, pady=(8, 0))
         # Grafik butonu tablodan önce alta yerleştirilir; tablo kalan alanı doldurur.
-        chart_row = ttk.Frame(revenue_frame)
-        chart_row.pack(side="bottom", anchor="w", pady=(5, 0))
-        chart_button = ttk.Button(chart_row, text="Gelir Grafiğini Göster", style="Accent.TButton",
-                                  command=self._show_chart)
-        chart_button.pack(side="left")
-        if not MATPLOTLIB_AVAILABLE:  # matplotlib opsiyoneldir; yoksa buton kapatılır.
-            chart_button.configure(state="disabled")
-            ttk.Label(chart_row, text="Grafik için matplotlib (Tk desteğiyle) gerekli; yüklü değil.",
-                      style="Muted.TLabel", font=SMALL_FONT).pack(side="left", padx=8)
+        ttk.Button(revenue_frame, text="Gelir Grafiğini Göster", style="Accent.TButton",
+                   command=self._show_chart).pack(side="bottom", anchor="w", pady=(5, 0))
         self.revenue_table = create_table(revenue_frame, REVENUE_COLUMNS, height=4, style="Admin.Treeview")
 
     def on_show(self) -> None:

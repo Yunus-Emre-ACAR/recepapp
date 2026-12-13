@@ -26,7 +26,7 @@ Konuşmacı notu: Problemin gerçek hayattaki karşılığını anlatın. "Hesap
 
 - Dil: Python 3.10+; arayüz: tkinter (ttk)
 - Yalnızca standart kütüphane: `tkinter`, `json`, `datetime`, `pathlib`, `hashlib`, `hmac`, `secrets`, `unittest`
-- Zorunlu üçüncü parti paket yok; matplotlib yalnızca opsiyonel gelir grafiği için
+- Üçüncü parti paket yok; gelir grafiği de Tkinter `Canvas` ile çizilir, ek kurulum gerekmez
 - Nesne yönelimli tasarım; veriler `data/` altında JSON; tarih biçimi GG.AA.YYYY
 
 Konuşmacı notu: Standart kütüphane tercihinin nedeni kurulum gerektirmemesi: klonla, `python3 main.py` ile çalıştır.
@@ -95,7 +95,7 @@ Konuşmacı notu: Hata mesajları sebebi söyler (ör. "Kişi sayısı (3) oda k
 - Yönetici Girişi sonrası bölümler: Özet, Oda Yönetimi, Rezervasyon Yönetimi, Müşteriler, Doluluk, Gelir ve İstatistik
 - Tüm kartlar ve tablolar verilerden hesaplanır; sabit değer yok
 - Şifre dosyada düz metin değil: rastgele tuz + PBKDF2-HMAC-SHA256 (200.000 tekrar), karşılaştırma `hmac.compare_digest`
-- Gelir grafiği opsiyonel (matplotlib); yoksa buton devre dışı kalır, program çalışır
+- Gelir grafiği ek özelliktir; yalnızca Tkinter `Canvas` ile çizilir, ek paket gerekmez
 - Görsel: docs/flowcharts/06_yonetici_girisi.png, ekran_13_yonetici_ozet.png, ekran_24_gelir_istatistik.png, ekran_42_ek_gelir_grafigi.png
 
 Konuşmacı notu: Hash'in tek yönlü olduğunu ve tuzun aynı şifrelerin farklı hash üretmesini sağladığını anlatın. İptal akışı için docs/flowcharts/05_rezervasyon_iptali.png de gösterilebilir.

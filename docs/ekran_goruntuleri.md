@@ -117,10 +117,7 @@ Hata pencerelerinin başlığı "Hata"dır. Her görüntüde mesaj penceresi ile
 | EG-39 | ekran_39_ek_oda_tipi_fiyat_filtresi.png | "Uygun Oda Ara" (oda tipi ve fiyat filtresi, dolu sonuç) | Giriş bugün+3, Çıkış bugün+5, Kişi Sayısı 2, Oda Tipi "çift", Min. Fiyat 1600, Maks. Fiyat 1800 yazıp "Ara"ya tıklayın. Tabloda yalnızca bu aralıktaki çift kişilik odalar listelenmeli. | Arama oda tipine ve fiyat aralığına göre daraltılabilir (ek özellik). |
 | EG-40 | ekran_40_ek_indirimli_onay.png | "Rezervasyon Onayı" (7+ gece indirimi) | "Rezervasyon Yap" sekmesinde Oda No 405, Giriş bugün+2, Çıkış bugün+10 (8 gece), Kişi Sayısı 4 ve geçerli kişi bilgileriyle "Rezervasyon Yap"a tıklayın. Pencerede "Ara Toplam:", "İndirim (%10, 7+ gece):" ve "Toplam Tutar" satırları görünmeli. | 7 ve daha fazla gecelik konaklamalarda %10 indirim uygulanır; ara toplam, indirim ve ödenecek tutar ayrı gösterilir. |
 | EG-41 | ekran_41_ek_sorgu_indirimli_ucret.png | "Rezervasyon Sorgula / İptal" (indirimli Toplam Ücret) | Rezervasyon No 5 (veya 19) için "Sorgula"ya tıklayın. "Toplam Ücret" satırında tutarın yanında "(... indirim)" ifadesi, Durum "Tamamlandı" (19 için "Aktif") görünmeli. | Sorgulamada indirim tutarı da görünür. |
-| EG-42 | ekran_42_ek_gelir_grafigi.png | "Oda Tipine Göre Gelir Grafiği" penceresi | "Gelir ve İstatistik"te "Gelir Grafiğini Göster"e tıklayın. Başlıkta "Oda Tipine Göre Gelir" grafiği, X ekseni "Oda Tipi", Y ekseni "Gelir (TL)", çubukların üstünde Türkçe biçimli tutarlar görünmeli. | Oda tipine göre gelir çubuk grafikle görselleştirilir (isteğe bağlı matplotlib özelliği). |
-| EG-43 | ekran_43_ek_grafik_devre_disi.png | "Gelir ve İstatistik" (grafik kapalı hâli) | matplotlib veya Tk desteği (Pillow ImageTk) yokken açın: "Gelir Grafiğini Göster" butonu devre dışı (soluk), yanında gri "Grafik için matplotlib (Tk desteğiyle) gerekli; yüklü değil." açıklaması görünmeli. | Opsiyonel kütüphane yoksa program çökmez; grafik özelliği kapanır, diğer tüm ekranlar çalışır. |
-
-Not (grafik): Grafik penceresi için matplotlib'in Tk desteği (Pillow `ImageTk`) gerekir; eksikse `sudo apt install python3-pil.imagetk` ile kurulur ve uygulama yeniden başlatılır. Bu makinede artık kurulu olduğu için EG-42 doğrudan çekilebilir. EG-43 (devre dışı hâl) için matplotlib'i kaldırmaya gerek yoktur; uygulamayı matplotlib yokmuş gibi başlatın: `python3 -c "import sys; sys.modules['matplotlib'] = None; import main; main.main()"`.
+| EG-42 | ekran_42_ek_gelir_grafigi.png | "Oda Tipine Göre Gelir Grafiği" penceresi | "Gelir ve İstatistik"te "Gelir Grafiğini Göster"e tıklayın. Buton her zaman etkindir. Çubuklar Canvas ile çizilir; X ekseni "Oda Tipi", Y ekseni "Gelir (TL)", çubukların üstünde Türkçe biçimli tutarlar görünmeli. | Oda tipine göre gelir çubuk grafikle görselleştirilir (ek özellik; yalnızca Tkinter Canvas ile çizilir, ek paket gerekmez). |
 
 ## 7. Veri dosyaları (JSON örnekleri)
 
@@ -146,8 +143,8 @@ Bunlar uygulama ekranı değil, metin editörü veya terminal görüntüsüdür.
 | Rezervasyon yönetimi | EG-17 ... EG-20, EG-21 (Müşteriler) |
 | Raporlama ekranları (Doluluk, Gelir ve İstatistik) | EG-22, EG-23, EG-24 |
 | Hata ve bilgilendirme mesajları | EG-25 ... EG-38 |
-| Ek özellikler | EG-39 ... EG-43 |
+| Ek özellikler | EG-39 ... EG-42 |
 | Dosya yapısı (JSON) | EG-44, EG-45, EG-46 |
 | Sunum (önerilen kısa seçki) | EG-01, EG-05, EG-07, EG-40, EG-08, EG-12, EG-13, EG-19, EG-22, EG-24, EG-42, EG-29 |
 
-Toplam: 46 görsel (46 satır; sunumda yalnızca seçki kullanılabilir).
+Toplam: 45 görsel (45 satır; EG-43 numarası kullanılmıyor; sunumda yalnızca seçki kullanılabilir).

@@ -8,7 +8,7 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 - **Yönetici girişi ve paneli** (`gui/admin.py`), bölümler: Özet, Oda Yönetimi, Rezervasyon Yönetimi, Müşteriler, Doluluk, Gelir ve İstatistik.
 - **Oda filtreleme:** oda tipine ve fiyat aralığına göre (`Hotel.filter_rooms`).
 - **Uzun konaklama indirimi:** 7 ve üzeri gecede %10 (`hotel.py` içinde `DISCOUNT_MIN_NIGHTS`, `DISCOUNT_RATE`; hesap `Hotel.price_breakdown`).
-- **Gelir grafiği:** oda tipine göre gelir (`gui/charts.py`, opsiyonel matplotlib).
+- **Gelir grafiği:** oda tipine göre gelir (`gui/charts.py`, yalnızca Tkinter `Canvas`, ek paket gerekmez).
 - **Takvimden tarih seçimi:** tkinter ile yazılmış kendi takvimi (`gui/date_picker.py`); tarih elle de yazılabilir.
 - Gece sayısı, ücret ve istatistikler her zaman verilerden hesaplanır; hatalı girişlerde program çökmez, sebep `messagebox` ile gösterilir.
 
@@ -24,7 +24,6 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 2. **Gereksinimleri kontrol edin:**
    - **Python 3.10 veya üzeri** (kodda `X | None` tip ipuçları kullanılır). `python3 --version` ile sürümü görebilirsiniz.
    - **tkinter.** Windows ve macOS'ta Python ile birlikte gelir. Linux'ta ayrı paket olabilir; ör. Debian/Ubuntu için `sudo apt install python3-tk`.
-   - **Opsiyonel:** gelir grafiği için matplotlib ve Pillow'un ImageTk desteği (Debian/Ubuntu: `python3-matplotlib python3-pil.imagetk`, ya da `pip install matplotlib pillow`). Yüklü değilse uygulama yine çalışır, yalnızca yönetici panelindeki "Gelir Grafiğini Göster" butonu devre dışı kalır.
 
 3. **pip ile kurulacak zorunlu bir paket yoktur.** Uygulama yalnızca Python standart kütüphanesini kullanır (`tkinter`, `json`, `datetime`, `pathlib`, `hashlib`, `hmac`, `secrets` vb.); `requirements.txt` gerekmez.
 
@@ -103,9 +102,10 @@ recepapp/
 │   ├── admin.py         # Yönetici girişi ve paneli
 │   ├── widgets.py       # Ortak arayüz parçaları (tablolar, fiyat biçimi vb.)
 │   ├── date_picker.py   # Takvimden tarih seçici
-│   └── charts.py        # Gelir grafiği (opsiyonel matplotlib)
+│   └── charts.py        # Gelir grafiği (Tkinter Canvas ile çizilir)
 ├── tests/
 │   ├── __init__.py
+│   ├── test_charts.py       # Grafik çubuk yüksekliği testleri
 │   ├── test_hotel.py        # İş mantığı testleri
 │   └── test_save_errors.py  # Kaydetme hatası testleri
 ├── data/
