@@ -9,7 +9,7 @@ import tkinter as tk
 from datetime import date, timedelta
 from tkinter import ttk
 
-from gui.theme import ACCENT, ACCENT_LIGHT, BOLD_FONT, HOVER, SURFACE, TEXT
+from gui.theme import ACCENT, ACCENT_LIGHT, BORDER, HEADER_FONT, HOVER, SURFACE, TEXT
 from models import date_to_str, str_to_date
 
 MONTH_NAMES = (
@@ -33,9 +33,28 @@ def _first_of_next_month(year: int, month: int) -> date:
     return date(year, month + 1, 1)
 
 
-def add_calendar_button(parent, entry) -> ttk.Button:
-    """Verilen giriş kutusu için takvimi açan 'Takvim' butonunu oluşturup döner (yerleşimi çağıran yapar)."""
+def _create_calendar_icon(parent) -> tk.PhotoImage:
+    """Resim dosyası kullanmadan 16x16 piksellik takvim simgesi çizer."""
+    icon = tk.PhotoImage(master=parent, width=16, height=16)
+    icon.put(ACCENT, to=(1, 2, 15, 15))  # Takvim yaprağı
+    icon.put(SURFACE, to=(2, 6, 14, 14))  # Beyaz gün alanı
+    for x in (4, 11):
+        icon.put(ACCENT, to=(x, 0, x + 1, 2))  # Üstteki iki halka
+    for x in (4, 7, 10):
+        for y in (8, 11):
+            icon.put(ACCENT, to=(x, y, x + 2, y + 2))  # Gün noktaları
+    return icon
+
+
+def add_calendar_button(parent, entry, compact: bool = False) -> ttk.Button:
+    """Giriş kutusu için takvimi açan butonu oluşturup döner (yerleşimi çağıran yapar).
+
+    Buton 'Takvim' yazılıdır; compact=True ise yazı yerine küçük takvim simgesi gösterir.
+    """
     button = ttk.Button(parent, text="Takvim")
+    if compact:
+        button.icon = _create_calendar_icon(parent)  # Referans saklanmazsa Python resmi siler.
+        button.configure(image=button.icon, style="Icon.TButton")
     button.configure(command=lambda: DatePicker.open_for(entry, button))
     return button
 
@@ -62,7 +81,7 @@ class DatePicker(tk.Toplevel):
         self.title("Tarih Seç")
         self.resizable(False, False)
         self.transient(parent)
-        self.configure(bg=SURFACE)
+        self.configure(bg=BORDER, padx=1, pady=1)  # Takvimin çevresinde 1 piksellik ince kenarlık
 
         self.selected = self._initial_date()
         start = self.selected or date.today()
@@ -88,29 +107,32 @@ class DatePicker(tk.Toplevel):
             return None
 
     def _build_header(self) -> None:
-        """'<' butonu, ay-yıl başlığı ve '>' butonundan oluşan üst satırı kurar."""
-        top = ttk.Frame(self, padding=(6, 6, 6, 0))
+        """Önceki ay butonu, ay-yıl başlığı ve sonraki ay butonundan oluşan üst satırı kurar."""
+        top = ttk.Frame(self, padding=(14, 14, 14, 4))
         top.pack(fill="x")
-        ttk.Button(top, text="<", width=3, command=self.prev_month).pack(side="left")
-        ttk.Label(top, textvariable=self.header, anchor="center", font=BOLD_FONT).pack(
+        ttk.Button(top, text="‹", width=2, style="Icon.TButton", command=self.prev_month).pack(side="left")
+        ttk.Label(top, textvariable=self.header, anchor="center", font=HEADER_FONT).pack(
             side="left", expand=True, fill="x"
         )
-        ttk.Button(top, text=">", width=3, command=self.next_month).pack(side="right")
+        ttk.Button(top, text="›", width=2, style="Icon.TButton", command=self.next_month).pack(side="right")
 
     def _build_grid(self) -> None:
         """Gün başlıklarını ve 42 gün butonunu bir kez oluşturur."""
-        grid = ttk.Frame(self, padding=6)
+        grid = ttk.Frame(self, padding=(14, 0, 14, 14))
         grid.pack()
         for column, name in enumerate(WEEKDAY_NAMES):
-            ttk.Label(grid, text=name, anchor="center", style="Muted.TLabel").grid(row=0, column=column)
+            ttk.Label(grid, text=name, anchor="center", style="Muted.TLabel").grid(
+                row=0, column=column, pady=(4, 6))
         for index in range(GRID_SIZE):
             # index=index: her buton kendi hücre numarasını sabit olarak saklar.
             button = tk.Button(
-                grid, width=3, relief="flat", bd=0, highlightthickness=0, pady=4, cursor="hand2",
+                grid, width=3, relief="flat", bd=0, pady=6, cursor="hand2",
                 activebackground=HOVER, activeforeground=TEXT,
+                # Tab ile gezerken odaklanan günün çevresinde mavi çerçeve görünür.
+                highlightthickness=2, highlightbackground=SURFACE, highlightcolor=ACCENT,
                 command=lambda index=index: self._on_cell(index),
             )
-            button.grid(row=index // 7 + 1, column=index % 7, padx=1, pady=1)
+            button.grid(row=index // 7 + 1, column=index % 7, sticky="nsew")
             self.day_buttons.append(button)
         self.default_bg = SURFACE
         self.default_fg = TEXT
