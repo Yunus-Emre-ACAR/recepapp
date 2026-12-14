@@ -36,7 +36,7 @@ Konuşmacı notu: Standart kütüphane tercihinin nedeni kurulum gerektirmemesi:
 - `models.py`: veri modelleri (`Room`, `Reservation`) ve tarih yardımcıları
 - `hotel.py`: iş mantığı (`Hotel`): rezervasyon, iptal, arama, fiyat, istatistik
 - `storage.py`: JSON okuma/yazma; `validators.py`: girdi doğrulama
-- `gui/` (app, home, customer, admin): yalnızca `Hotel` metotlarını çağırır, hesap yapmaz
+- `gui/` (app, home, customer, admin, search_bar, room_cards, room_art, theme): yalnızca `Hotel` metotlarını çağırır, hesap yapmaz
 - Görsel: docs/flowcharts/01_genel_akis.png
 
 Konuşmacı notu: GUI ile iş mantığının ayrılması en önemli tasarım kararıdır. Aynı `Hotel` sınıfı arayüz olmadan testlerde de kullanılabiliyor; bu yüzden testler pencere açmadan çalışır.
@@ -126,7 +126,7 @@ Konuşmacı notu: Demo senaryosunu aşağıdaki zaman çizelgesine göre yapın.
 ### Demo öncesi hazırlık
 
 1. Repo kökünde örnek veriyi sıfırlayın: `python3 seed_data.py --evet` (20 oda, 25 rezervasyon yazar; mevcut veriyi `data/yedek/` altına yedekler). Demo, rezervasyon numaralarının 26 ve 27 olarak çıkacağı varsayımıyla yazılmıştır.
-2. Uygulamayı açın: `python3 main.py`. Pencere varsayılan olarak 900x620'dir; ekran paylaşımında yazıların okunması için değiştirmeyin veya büyütün.
+2. Uygulamayı açın: `python3 main.py`. Pencere varsayılan olarak 1100x740'tır; ekran paylaşımında yazıların okunması için değiştirmeyin veya büyütün.
 3. Demo tarihleri 2027 Haziran-Temmuz ayındadır. Örnek veri yalnızca çalıştırıldığı günden sonraki yaklaşık 4 haftayı kullandığı için bu tarihler boştur. Demoyu 2027 Haziran'dan sonra yapacaksanız tarihleri bir yıl ileri kaydırın (tarih geçmişte kalırsa "Giriş tarihi geçmiş bir tarih olamaz." hatası çıkar).
 4. Müşteri bilgisi her yerde: Ad `Ayşe`, Soyad `Demir`, Telefon `05551234567`.
 5. Oda: 202 (çift, kapasite 2, 1.600,00 TL). Veri sıfırlandıktan sonra yönetici ekranında şu başlangıç değerleri görünür (demo sonunda karşılaştırmak için not edin): Toplam Rezervasyon 25, Aktif Rezervasyon 12, İptal Edilen Rezervasyon 2, Toplam Gelir 248.380,00 TL.
@@ -135,12 +135,12 @@ Konuşmacı notu: Demo senaryosunu aşağıdaki zaman çizelgesine göre yapın.
 ### Zaman çizelgesi
 
 **0:00 - 0:15 – Ana ekran**
-- Ana ekran ("Mini Otel Rezervasyon Sistemi"). "Müşteri Paneli" butonuna tıklayın.
+- Ana ekran ("Mini Otel" / "Rezervasyon Sistemi"): arama çubuğu, oda tipi kartları. Üst şeritteki "Müşteri Paneli" butonuna tıklayın.
 - Kural: giriş ekranı iki rol sunar; yönetici paneli şifrelidir.
 
 **0:15 - 0:40 – Odalar ve Uygun Oda Ara**
 - "Odalar" sekmesini gösterin (tüm odalar, tip, kapasite, gecelik fiyat). "Uygun Oda Ara" sekmesine geçin.
-- Giriş Tarihi `10.06.2027`, Çıkış Tarihi `13.06.2027`, Kişi Sayısı `2`, Oda Tipi "Tümü"; "Ara". Tabloda 202 görünür. 202 satırını seçip "Bu Odayı Seç" butonuna tıklayın: form otomatik "Rezervasyon Yap" sekmesinde dolar.
+- Giriş Tarihi `10.06.2027`, Çıkış Tarihi `13.06.2027`, Kişi Sayısı `2`, Oda tipi "Tümü"; "Ara". Odalar kartlar hâlinde listelenir, 202 görünür. 202 kartındaki "Odayı seç" butonuna tıklayın: form otomatik "Rezervasyon Yap" sekmesinde dolar.
 - Kural: tarih ve kişi sayısına göre yalnızca müsait ve kapasitesi yeten odalar listelenir.
 
 **0:40 - 1:05 – Başarılı rezervasyon**
@@ -168,7 +168,7 @@ Konuşmacı notu: Demo senaryosunu aşağıdaki zaman çizelgesine göre yapın.
 - Onayda Ara Toplam: 11.200,00 TL, İndirim (%10, 7+ gece): -1.120,00 TL, Toplam Tutar: 10.080,00 TL. "Hayır" deyin (kayıt oluşmaz, yönetici sayıları etkilenmez).
 
 **2:25 - 2:40 – Rezervasyon iptali**
-- "Rezervasyon Sorgula / İptal" sekmesi: Rezervasyon No `26`, "Sorgula"; bilgi kutusu 3 gece, 4.800,00 TL, Durum "Aktif" gösterir. "Rezervasyonu İptal Et", "İptal Onayı" penceresinde "Evet"; "26 numaralı rezervasyon iptal edildi." Durum "İptal Edildi" olur.
+- "Rezervasyon Sorgula / İptal" sekmesi: Rezervasyon No `26`, "Sorgula"; bilgi kartı 3 gece, 4.800,00 TL, Durum "Aktif" gösterir. "Rezervasyonu İptal Et", "İptal Onayı" penceresinde "Evet"; "26 numaralı rezervasyon iptal edildi." Durum "İptal Edildi" olur.
 - "Uygun Oda Ara" sekmesinde `10.06.2027` - `13.06.2027`, Kişi Sayısı `2` ile tekrar "Ara": 202 yine listelenir (iptal edilen rezervasyon çakışmaya sayılmaz).
 
 **2:40 - 3:00 – Yönetici paneli**

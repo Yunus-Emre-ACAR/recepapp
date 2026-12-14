@@ -16,7 +16,7 @@ PROTECTED_FRAMES = {"admin"}
 
 
 class App(tk.Tk):
-    """Tek pencere; sayfalar aynı hücrede üst üste durur, biri öne çıkarılır."""
+    """Tek pencere; sayfalar aynı hücreyi paylaşır, aynı anda yalnızca biri yerleştirilir."""
 
     def __init__(self, hotel):
         """Pencereyi ve tüm sayfaları kurar, ana ekranı gösterir."""
@@ -24,8 +24,8 @@ class App(tk.Tk):
         self.hotel = hotel
         self.admin_logged_in = False  # Yönetici oturumu açık mı?
         self.title("Mini Otel Rezervasyon Sistemi")
-        self.geometry("900x620")
-        self.minsize(800, 560)
+        self.geometry("1100x740")
+        self.minsize(960, 640)
         apply_theme(self)  # Stiller sayfalar kurulmadan önce tanımlanmalı.
 
         container = ttk.Frame(self, style="Page.TFrame")
@@ -41,20 +41,23 @@ class App(tk.Tk):
             ("admin", AdminPage),
         )
         for name, page_class in pages:
-            frame = page_class(container, self)
-            frame.grid(row=0, column=0, sticky="nsew")
-            self.frames[name] = frame
+            self.frames[name] = page_class(container, self)
 
         self._show_load_errors()
         self.show_frame("home")
 
     def show_frame(self, name: str) -> None:
-        """Verilen adlı sayfanın verisini tazeler ve öne çıkarır; korumalı sayfada oturum yoksa giriş sayfasını açar."""
+        """Verilen adlı sayfanın verisini tazeler ve gösterir; korumalı sayfada oturum yoksa giriş sayfasını açar."""
         if name in PROTECTED_FRAMES and not self.admin_logged_in:
             name = "admin_login"
+        # Diğer sayfalar üst üste bırakılmaz, kaldırılır: alttaki sayfanın (ör. yönetici paneli) butonlarına
+        # Tab tuşuyla ulaşılamasın.
+        for other in self.frames.values():
+            other.grid_remove()
         frame = self.frames[name]
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.focus_set()  # Tab sırası yeni sayfanın başından başlar; on_show isterse bir kutuya odaklanır.
         frame.on_show()
-        frame.tkraise()
 
     def login_admin(self, kullanici_adi: str, sifre: str) -> bool:
         """Bilgileri Hotel'e doğrulatır; doğruysa oturumu açıp yönetici panelini gösterir."""

@@ -4,7 +4,8 @@ Python ve Tkinter ile yazılmış, **Müşteri** ve **Yönetici** panelli bir ot
 
 ## Özellikler
 
-- **Müşteri paneli** (`gui/customer.py`), sekmeler: Odalar, Uygun Oda Ara, Rezervasyon Yap, Rezervasyon Sorgula / İptal.
+- **Ana sayfa** (`gui/home.py`): tarih ve kişi sayısıyla oda arama çubuğu, oda tipi kartları ve "Rezervasyonumu Sorgula" butonu.
+- **Müşteri paneli** (`gui/customer.py`), sekmeler: Odalar, Uygun Oda Ara (sonuçlar kaydırılabilir oda kartları olarak listelenir), Rezervasyon Yap, Rezervasyon Sorgula / İptal.
 - **Yönetici girişi ve paneli** (`gui/admin.py`), bölümler: Özet, Oda Yönetimi, Rezervasyon Yönetimi, Müşteriler, Doluluk, Gelir ve İstatistik.
 - **Oda filtreleme:** oda tipine ve fiyat aralığına göre (`Hotel.filter_rooms`).
 - **Uzun konaklama indirimi:** 7 ve üzeri gecede %10 (`hotel.py` içinde `DISCOUNT_MIN_NIGHTS`, `DISCOUNT_RATE`; hesap `Hotel.price_breakdown`).
@@ -43,7 +44,7 @@ Dosya yolları `Path(__file__).parent` ile program dosyasının konumuna göre �
 python3 /yol/recepapp/main.py
 ```
 
-Açılışta ana ekran gelir: **Müşteri Paneli** (oda listeleme, uygun oda arama, rezervasyon, sorgulama/iptal) ve **Yönetici Girişi** (yönetim paneli) butonları.
+Açılışta ana ekran gelir: arama çubuğu ve oda tipi kartlarının yanında üst şeritte **Müşteri Paneli** (oda listeleme, uygun oda arama, rezervasyon, sorgulama/iptal) ve **Yönetici Girişi** (yönetim paneli) butonları bulunur.
 
 ## Yönetici (admin) bilgileri
 
@@ -101,6 +102,10 @@ recepapp/
 │   ├── customer.py      # Müşteri paneli
 │   ├── admin.py         # Yönetici girişi ve paneli
 │   ├── widgets.py       # Ortak arayüz parçaları (tablolar, fiyat biçimi vb.)
+│   ├── theme.py         # Ortak renkler, yazı tipleri ve ttk stilleri
+│   ├── search_bar.py    # Ana sayfa ve müşteri panelinin ortak oda arama çubuğu
+│   ├── room_cards.py    # Uygun oda arama sonuçlarının kaydırılabilir kart listesi
+│   ├── room_art.py      # Oda tipi görselleri (Canvas ile çizilir)
 │   ├── date_picker.py   # Takvimden tarih seçici
 │   └── charts.py        # Gelir grafiği (Tkinter Canvas ile çizilir)
 ├── tests/
