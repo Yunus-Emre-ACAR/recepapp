@@ -1,3 +1,13 @@
 CLAUDE.md
 .claude/
 docs/proje.pdf
+__pycache__/
+data/yedek/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+docs/mini_otel_nasil_calisir.mp4
